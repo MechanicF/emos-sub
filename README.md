@@ -2,7 +2,7 @@
 
 EMOS 登录核验萝卜余额，**严格大于门槛（默认 500，可在后台改）**才能进控制台、领取每人专属的订阅链接。节点流量取自 1e.lol 探针的整机总流量，不做每人用量统计。
 
-当前版本：**v1.5.29**（2026-11-28，IPQuality 风格解锁检测版）
+当前版本：**v1.5.30**（2026-11-28，IPQuality 风格解锁检测版）
 
 零依赖 Node.js（Node ≥ 18），不用 `npm install`。`server.js` + `unlock.js`（解锁探测）+ `config/` + `manage.sh`。解锁检测需要额外的 mihomo 二进制（见下）。
 
@@ -75,6 +75,8 @@ UNLOCK_ENABLED=1
 ### 用户：控制台 `/`
 
 点“用 EMOS 账号登录”，跳到 EMOS 登录，回来后服务端验 token，萝卜 > 门槛放行。控制台只保留这一种登录入口。
+
+**账号名**：登录时服务端用同一个 EMOS token 并行调 `GET /api/user/base`（返回 `{user_id, username, avatar}`），把 `username` 写进会话与分享记录，随 `config/state.json` 落盘。控制台「账号」和后台分享表显示这个名字，取不到时回退显示 `user_id`；每次登录自动刷新，重启、换设备也在。若该接口返回了 `user_id`，会与 `sign/check` 证明的身份比对，不一致就忽略；接口失败、超时或返回异常都**不阻断登录**。名字在服务端首屏和页面渲染前都做了 HTML 转义。
 
 控制台从上到下：统计行（萝卜 / 节点 / 订阅访问）→ 节点表 → 订阅卡（一条订阅链接 + 复制 + 轮换/停用/退出登录）。订阅地址右侧的「复制」会把链接复制到剪贴板，粘贴到客户端即可；原本重复的「一键导入」已移除，也不再自动跳 `sing-box://` 深链（未注册该协议的浏览器会卡住）。节点表每 30 秒自动刷新，控制台不再提供手动「刷新流量」按钮。服务端按会话状态直接渲染首屏（会话 Cookie 是 HttpOnly，前端无法自行判断），已登录用户刷新页面不会闪出登录界面；该页面带 `Cache-Control: no-store`，避免被代理缓存串号。
 
@@ -157,6 +159,7 @@ UNLOCK_ENABLED=1
 - Cookie 都是 HttpOnly + SameSite=Lax，https 下自动加 Secure；响应带 nosniff / no-referrer / DENY 安全头。
 - 解锁检测：mihomo 的原始报错（可能回显节点密码）、`lastError`（可能含安装路径）和完整出口 IP **只给管理员**；普通登录用户看到脱敏结果（凭证值 → `[redacted]`、绝对路径 → `[path]`、IP 打码），已删除节点的历史解锁结果不再返回。
 - 解锁探针的重定向隧道在结束时全部销毁；`/api/unlock/toggle` 只接受 JSON 对象；安装包按官方 sha256 校验。
+- 账号名来自 EMOS `/api/user/base`，校验 `user_id` 与 `sign/check` 一致后才采信，渲染前统一转义；失败自动回退 `user_id`，不作为身份判定依据。
 
 ## 反向代理与真实客户端 IP
 
@@ -236,12 +239,13 @@ curl -s -H 'X-Admin-Token: 你的口令' https://sub.example.com/api/admin/ip-ch
 ## 测试
 
 ```bash
-node test/check-pages.js   # 启动真服务跑回归（76 项，含反代 IP / 解锁 / 首屏）：实发页面脚本校验、订阅结构、限流、吊销流程、重启落盘等
-node test/check-fixes.js   # 安全回归（105 项）：身份绑定、吊销不可复活、门禁硬上限、XFP 白名单、413、探针标签、% 解析、事件委托、反代 IP、订阅不断链（v1.5.13）、会话过期不删分享 + 重登刷新过期分享（v1.5.14）、解锁链接解析/配置生成/接口鉴权/CONNECT 隧道（v1.5.15）、开关与立即检测（v1.5.16）、mihomo -f 参数防退化（v1.5.17）、解锁控制仅管理员可调（v1.5.18）、解锁检测进度与 -t 超时（v1.5.19）、探针永不卡死（v1.5.20）、解锁异常显示原因（v1.5.21）、解锁出口 IP（v1.5.22）、mihomo 启动重试（v1.5.23）、出口 IP 打码与按节点取 IP（v1.5.24）、每节点独立 mihomo（v1.5.25）、服务器直连 IP 基线（v1.5.26）、HTTPS 请求经 CONNECT 隧道（v1.5.27）、IPQuality 风格解锁检测（v1.5.28）、加固（v1.5.29）
+node test/check-pages.js   # 启动真服务跑回归（77 项，含反代 IP / 解锁 / 首屏 / 账号名）：实发页面脚本校验、订阅结构、限流、吊销流程、重启落盘等
+node test/check-fixes.js   # 安全回归（113 项）：身份绑定、吊销不可复活、门禁硬上限、XFP 白名单、413、探针标签、% 解析、事件委托、反代 IP、订阅不断链（v1.5.13）、会话过期不删分享 + 重登刷新过期分享（v1.5.14）、解锁链接解析/配置生成/接口鉴权/CONNECT 隧道（v1.5.15）、开关与立即检测（v1.5.16）、mihomo -f 参数防退化（v1.5.17）、解锁控制仅管理员可调（v1.5.18）、解锁检测进度与 -t 超时（v1.5.19）、探针永不卡死（v1.5.20）、解锁异常显示原因（v1.5.21）、解锁出口 IP（v1.5.22）、mihomo 启动重试（v1.5.23）、出口 IP 打码与按节点取 IP（v1.5.24）、每节点独立 mihomo（v1.5.25）、服务器直连 IP 基线（v1.5.26）、HTTPS 请求经 CONNECT 隧道（v1.5.27）、IPQuality 风格解锁检测（v1.5.28）、加固（v1.5.29）、账号名（v1.5.30）
 ```
 
 ## 版本历史
 
+- **v1.5.30**：账号名版 — 登录时并行调 EMOS `GET /api/user/base` 取 `username`，写进会话与分享记录（随 state.json 落盘），控制台「账号」与后台分享表显示账号名，取不到回退 `user_id`；profile 的 `user_id` 与 `sign/check` 比对不一致则忽略，接口失败/超时不阻断登录，名字渲染前统一 HTML 转义。
 - **v1.5.29**：加固版 — 解锁报错对普通用户脱敏（凭证值 → `[redacted]`、绝对路径 → `[path]`，完整 IP 与安装路径只给管理员；已删除节点的历史解锁结果不再返回）；重定向探针的隧道全部销毁（修 fd 泄漏）；探针超时真正传到 provider（修 `probe` 误调自身导致无限递归、全部解锁检测崩溃，补行为回归断言）；`__proto__` 节点键不再污染结果 map；`::ffff:` 映射 IP 打码；Disney bearer / YouTube cookie 可用环境变量覆盖；`/api/unlock/toggle` 只接受 JSON 对象；`install-mihomo` 按 GitHub Release 官方 sha256 校验下载包，Windows 明确拒绝自动安装。
 - **v1.5.28**：IPQuality 风格解锁检测版 — 探测项换成 TikTok / Disney+ / Netflix / Youtube / AmazonPV / Reddit / ChatGPT（参考 xykt/IPQuality 的 ip.sh），移除 Gemini / Claude / 巴哈姆特；节点展开改为 3 行 × 7 列表格（服务商 / 状态 / 地区）。失败原因在状态格内小字显示；AmazonPV 按地区优先判定、Reddit 只认 200、ChatGPT 加 favicon 二次确认。DNS「原生 / DNS」判定已移除（只反映服务器自己的解析器，各节点相同，无区分意义）。
 - **v1.5.27**：出口 IP 走代理修复版 — 修复所有节点出口 IP 都等于服务器直连 IP 的根因：probeRequest 用 https.request({createConnection, agent:false}) 发起 HTTPS 请求，该写法在部分 Node 版本上会忽略隧道、另开直连 socket（CONNECT 建了但请求没走代理）。改为 CONNECT 后显式 tls.connect({socket: tunnel})， inner HTTP 用专用 Agent 绑定该 wire socket；补回归断言「HTTPS 请求必须经 CONNECT 隧道」。

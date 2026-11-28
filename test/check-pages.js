@@ -177,6 +177,9 @@ const srv = spawnServer(REPO, PORT, { EMOS_STATE_FILE: stateFile('main') });
                !authedPage.includes('bootAuthed=true')) {
       fail('authenticated console should be rendered server-side without a login flash');
     } else ok('server renders the dashboard for an authenticated reload (no login flash)');
+    const whoLabel = (/<code id="who">([^<]*)<\/code>/.exec(authedPage) || [])[1];
+    if (whoLabel !== String(auth.username || auth.user_id)) fail('first paint should show the remembered account name, got ' + whoLabel);
+    else ok('first paint shows the remembered account name');
     if (authedRaw.headers['cache-control'] !== 'no-store') fail('session page must not be cached');
     else ok('session-specific console is not cached (no-store)');
     // Layout: nodes card above subscription card, with an expiry column.
@@ -365,6 +368,9 @@ const srv = spawnServer(REPO, PORT, { EMOS_STATE_FILE: stateFile('main') });
     } else if (req.url.startsWith('/api/sign/check')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ is_sign: true, user_id: 'mock-user' }));
+    } else if (req.url.startsWith('/api/user/base')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ user_id: 'mock-user', username: 'emos-mock-name', avatar: null }));
     } else { res.writeHead(404); res.end(); }
   });
   await new Promise((r) => mockEmos.listen(3111, '127.0.0.1', r));

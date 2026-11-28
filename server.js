@@ -1,4 +1,4 @@
-// EMOS-gated sing-box gateway v1.5.29 — zero dependencies.
+// EMOS-gated sing-box gateway v1.5.30 — zero dependencies.
 // Node >= 18 (uses global fetch). Run: node server.js  (PORT env, default 3000)
 // Scope: EMOS login -> carrot > 500 -> console (nodes + per-user sub links)
 // + NODE TOTAL traffic only, from https://1e.lol/api/nodes. NO per-user traffic.
@@ -28,7 +28,7 @@ const net = require('net');
 const unlockLib = require('./unlock');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const VERSION = '1.5.29';
+const VERSION = '1.5.30';
 const CONFIG_PATH = path.join(__dirname, 'config', 'nodes.json');
 const CLASH_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'clash.yaml');
 const SINGBOX_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'singbox.json');
@@ -308,7 +308,7 @@ function getShare(token) {
 }
 function shareInfo(s) {
   if (!s) return null;
-  return { id: s.id || null, token: s.token, user_id: s.user_id, created_at: s.created_at, expires_at: s.expires_at, enabled: s.enabled, access_count: s.access_count, last_ip: s.last_ip, last_user_agent: s.last_user_agent, last_access_at: s.last_access_at };
+  return { id: s.id || null, token: s.token, user_id: s.user_id, username: s.username || null, created_at: s.created_at, expires_at: s.expires_at, enabled: s.enabled, access_count: s.access_count, last_ip: s.last_ip, last_user_agent: s.last_user_agent, last_access_at: s.last_access_at };
 }
 // --- Client IP behind a reverse proxy ------------------------------------
 // A reverse proxy terminates the TCP connection, so socket.remoteAddress is
@@ -668,7 +668,7 @@ function maskToken(t) {
   return t.slice(0, 6) + '…';
 }
 function adminShareInfo(s) {
-  return { id: s.id || null, token_masked: maskToken(s.token), user_id: s.user_id, created_at: s.created_at, expires_at: s.expires_at, enabled: s.enabled, disabled_by: s.disabledBy || null, access_count: s.access_count, last_ip: normalizeIp(s.last_ip) || s.last_ip, last_user_agent: s.last_user_agent, last_access_at: s.last_access_at };
+  return { id: s.id || null, token_masked: maskToken(s.token), user_id: s.user_id, username: s.username || null, created_at: s.created_at, expires_at: s.expires_at, enabled: s.enabled, disabled_by: s.disabledBy || null, access_count: s.access_count, last_ip: normalizeIp(s.last_ip) || s.last_ip, last_user_agent: s.last_user_agent, last_access_at: s.last_access_at };
 }
 function findShareByRef(ref) {
   if (!ref) return null;
@@ -1413,9 +1413,19 @@ async function emosCheck(token, knownIdentity) {
           if (j.is_sign !== true || !j.user_id) throw new Error('sign/check did not confirm a signed-in user');
           return { user_id: String(j.user_id) };
         });
-  const [carrotRes, identity] = await Promise.all([
+  // GET /api/user/base -> {user_id, username, avatar}. Same Bearer token,
+  // fired in parallel so it adds no latency. A missing/slow/foreign profile
+  // must never block login: the console falls back to the user_id.
+  const profilePromise = fetch(EMOS_BASE + '/api/user/base', { headers, signal: AbortSignal.timeout(10000) })
+    .then(async (r) => {
+      if (!r.ok) return null;
+      return await r.json().catch(() => null);
+    })
+    .catch(() => null);
+  const [carrotRes, identity, profile] = await Promise.all([
     fetch(EMOS_BASE + '/api/carrot/current', { headers, signal: AbortSignal.timeout(10000) }),
     identityPromise,
+    profilePromise,
   ]);
   if (!carrotRes.ok) throw new Error('EMOS carrot check failed: HTTP ' + carrotRes.status);
   const carrotJson = await carrotRes.json();
@@ -1423,8 +1433,17 @@ async function emosCheck(token, knownIdentity) {
   if (!Number.isFinite(carrot)) throw new Error('EMOS carrot response has no numeric carrot');
   const userId = identity && identity.user_id ? String(identity.user_id) : '';
   if (!userId || userId === 'unknown') throw new Error('EMOS identity check failed: missing user_id');
-  return { carrot, user_id: userId, username: null };
+  let username = null;
+  if (profile && typeof profile === 'object' && typeof profile.username === 'string') {
+    // Anti-cross-account: only accept a profile that belongs to the exact
+    // user_id proven by sign/check. Some EMOS responses omit user_id; in that
+    // case accept the name but never use it for identity decisions.
+    const pid = profile.user_id == null ? null : String(profile.user_id);
+    if (!pid || pid === userId) username = profile.username.trim().slice(0, 64) || null;
+  }
+  return { carrot, user_id: userId, username };
 }
+
 // Re-checks only need the balance; identity was proven at login.
 async function emosCarrotOnly(token) {
   const r = await fetch(EMOS_BASE + '/api/carrot/current', {
@@ -1585,6 +1604,7 @@ function issueUserSession(req, result, token, demo) {
   }
   if (!share) share = createShare(sessionId, result.user_id);
   share.sessionId = sessionId;
+  share.username = result.username || share.username || null; // remembered across sessions/restarts
   share.emosToken = token || null;
   share.lastCarrotCheck = now;
   share.lastCarrotOkAt = now;
@@ -1598,7 +1618,7 @@ function issueUserSession(req, result, token, demo) {
 
 // --- handlers ------------------------------------------------------------
 async function handleAuth(req, res) {
-  // Each attempt costs two EMOS API calls: cap it so the gateway cannot be
+  // Each attempt costs three EMOS API calls (identity, carrot, profile): cap it
   // used as an EMOS-check oracle or a DDoS amplifier.
   if (!rateLimitCheck(req, res, 'auth:' + clientIp(req), 30, 10 * 60 * 1000)) return;
   let body;
@@ -1655,7 +1675,7 @@ function handleEmosLoginUrl(req, res) {
 // Location, never rendered in a page, and never logged — it lives only in
 // the in-memory session, same as the manual-token flow.
 async function handleEmosCallback(req, res) {
-  // v1.5.14 (M1): this endpoint mints sessions and makes 2 EMOS calls per
+  // v1.5.14 (M1): this endpoint mints sessions and makes 3 EMOS calls per
   // hit — it must be rate-limited like /auth/emos and /api/auth.
   if (!rateLimitCheck(req, res, 'emos-callback:' + clientIp(req), 30, 10 * 60 * 1000)) return;
   const u = new URL(req.url, 'http://localhost');
@@ -1682,7 +1702,7 @@ async function handleEmosCallback(req, res) {
   try { sign = await emosSignCheck(token); }
   catch (e) { return fail('not_signed_in'); }
   let result;
-  // Reuse the sign/check result: 2 EMOS calls for the callback, not 3.
+  // Reuse the sign/check result: 3 EMOS calls for the callback, not 4.
   try { result = await emosCheck(token, sign); }
   catch (e) { return fail('not_signed_in'); }
   if (!(result.carrot > CARROT_THRESHOLD)) return fail('carrot_insufficient', result.carrot);
@@ -1700,7 +1720,7 @@ async function handleNodes(req, res) {
   if (!s) return sendJson(res, 401, { ok: false, error: 'missing or expired X-Session — login first' });
   const probe = await fetchProbe();
   const nodes = mapNodes(probe.data);
-  return sendJson(res, 200, { ok: true, user_id: s.user_id, carrot: s.carrot, demo: s.demo, probe_source: probe.source, probe_note: probe.source === 'live' ? 'live 1e.lol data' : 'SAMPLE fallback — probe fetch failed, values are NOT live', traffic_note: 'Node-total server traffic from probe (whole NIC, not hy2-only, not per-user)', nodes });
+  return sendJson(res, 200, { ok: true, user_id: s.user_id, username: s.username || null, carrot: s.carrot, demo: s.demo, probe_source: probe.source, probe_note: probe.source === 'live' ? 'live 1e.lol data' : 'SAMPLE fallback — probe fetch failed, values are NOT live', traffic_note: 'Node-total server traffic from probe (whole NIC, not hy2-only, not per-user)', nodes });
 }
 
 function handleSubLink(req, res) {
@@ -1712,7 +1732,7 @@ function handleSubLink(req, res) {
   const share = getShare(s.shareToken);
   if (!share) return sendJson(res, 410, { ok: false, error: 'subscription revoked or expired — refresh the link or log in again' });
   const urls = subUrls(req, share.token);
-  return sendJson(res, 200, { ok: true, user_id: s.user_id, demo: s.demo, sub_url: urls.url, sub_urls: urls, import_url: urls.import_url, share: shareInfo(share) });
+  return sendJson(res, 200, { ok: true, user_id: s.user_id, username: s.username || null, demo: s.demo, sub_url: urls.url, sub_urls: urls, import_url: urls.import_url, share: shareInfo(share) });
 }
 
 // POST /api/logout — end the current user session (cookie and/or X-Session)
@@ -2446,7 +2466,7 @@ async function loadShares(){
   if(r.status!==200)return;
   var h='';
   r.json.shares.forEach(function(s){
-    h+='<tr><td><code>'+esc(s.token_masked)+'</code></td><td><code>'+esc(s.user_id)+'</code></td><td>'+fmtTime(s.created_at)+'<br><span class="muted">到期：'+fmtTime(s.expires_at)+'</span></td><td>'+(s.enabled?'<span class="pill ok">启用</span>':'<span class="pill bad">停用' + (s.disabled_by === 'user' ? '（用户）' : s.disabled_by === 'admin' ? '（管理员）' : s.disabled_by === 'system' ? '（系统）' : '') + '</span>')+'</td><td>'+s.access_count+' 次</td><td>'+esc(s.last_ip||'—')+'<br><span class="muted">'+fmtTime(s.last_access_at)+'</span></td><td><button type="button" data-act="refresh" data-id="'+esc(s.id)+'">刷新</button> '+(s.enabled?'<button type="button" class="ghost" data-act="disable" data-id="'+esc(s.id)+'">停用</button>':'<button type="button" class="ghost" data-act="enable" data-id="'+esc(s.id)+'">启用</button>')+' <button type="button" class="danger" data-act="revoke" data-id="'+esc(s.id)+'">吊销</button></td></tr>';
+    h+='<tr><td><code>'+esc(s.token_masked)+'</code></td><td><code>'+esc(s.username||s.user_id)+'</code>'+(s.username?'<br><span class="muted">'+esc(s.user_id)+'</span>':'')+'</td><td>'+fmtTime(s.created_at)+'<br><span class="muted">到期：'+fmtTime(s.expires_at)+'</span></td><td>'+(s.enabled?'<span class="pill ok">启用</span>':'<span class="pill bad">停用' + (s.disabled_by === 'user' ? '（用户）' : s.disabled_by === 'admin' ? '（管理员）' : s.disabled_by === 'system' ? '（系统）' : '') + '</span>')+'</td><td>'+s.access_count+' 次</td><td>'+esc(s.last_ip||'—')+'<br><span class="muted">'+fmtTime(s.last_access_at)+'</span></td><td><button type="button" data-act="refresh" data-id="'+esc(s.id)+'">刷新</button> '+(s.enabled?'<button type="button" class="ghost" data-act="disable" data-id="'+esc(s.id)+'">停用</button>':'<button type="button" class="ghost" data-act="enable" data-id="'+esc(s.id)+'">启用</button>')+' <button type="button" class="danger" data-act="revoke" data-id="'+esc(s.id)+'">吊销</button></td></tr>';
   });
   document.getElementById('shareRows').innerHTML=h||'<tr><td colspan="7"><div class="empty">暂无分享 · 用户首次登录后自动出现</div></td></tr>';
 }
@@ -2650,7 +2670,7 @@ const HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><met
 <div class="stat"><div class="k">订阅访问</div><div class="v" id="statAccess">—</div><div class="s">本条链接</div></div>
 </div>
 <div class="card"><h2>节点 · 总流量</h2><div class="table-scroll node-table"><table><thead><tr><th>节点</th><th>到期</th><th>状态</th><th>今日</th><th>本月已用 / 限额</th><th>解锁</th></tr></thead><tbody id="nodeRows"><tr><td colspan="6" class="muted">正在载入节点…</td></tr></tbody></table></div><p class="muted" id="unlockNote" style="margin-top:12px"></p></div>
-<div class="card"><h2>订阅链接</h2><p>用户：<code id="who"></code> · 萝卜：<b id="carrotOut"></b>（门槛 &gt; <span class="th">500</span>）</p>
+<div class="card"><h2>订阅链接</h2><p>账号：<code id="who"></code> · 萝卜：<b id="carrotOut"></b>（门槛 &gt; <span class="th">500</span>）</p>
 <p class="muted">订阅链接（每人专属，粘贴到客户端即可）：</p>
 <div class="sub-row"><span class="lbl">订阅地址</span><code id="subAuto"></code><button type="button" id="btnCopyAuto">复制</button></div>
 <p class="muted">一条链接全客户端通用，服务端按客户端自动识别格式（FlClash / Clash Verge 返回 Clash，sing-box / Hiddify / Karing 返回 JSON，Surge 返回 Surge 配置，Shadowrocket、Loon 等返回通用链接列表）。</p>
@@ -2801,7 +2821,7 @@ async function tryResume(){
     document.getElementById("gatedCard").classList.add("hidden");
     document.getElementById("dash").classList.remove("hidden");
     document.getElementById("loginCard").classList.add("hidden");
-    document.getElementById("who").textContent=j.user_id;
+    document.getElementById("who").textContent=j.username||j.user_id;
     document.getElementById("carrotOut").textContent=j.carrot;
     document.getElementById("statCarrot").textContent=j.carrot;
     document.getElementById("subAuto").textContent=subUrls.c_url||subUrls.url;
@@ -2832,7 +2852,7 @@ function renderConsoleHtml(req) {
     .replace('<div class="card" id="loginCard">', '<div class="card hidden" id="loginCard">')
     .replace('<div class="hidden" id="dash">', '<div id="dash">')
     .replace('<div class="v" id="statCarrot">—</div>', '<div class="v" id="statCarrot">' + escHtml(s.carrot) + '</div>')
-    .replace('<code id="who"></code>', '<code id="who">' + escHtml(s.user_id) + '</code>')
+    .replace('<code id="who"></code>', '<code id="who">' + escHtml(s.username || s.user_id) + '</code>')
     .replace('<b id="carrotOut"></b>', '<b id="carrotOut">' + escHtml(s.carrot) + '</b>')
     .replace('<code id="subAuto"></code>', '<code id="subAuto">' + escHtml(urls.c_url || urls.url) + '</code>')
     .replace('var session=null,subUrls=null,bootAuthed=false;',
