@@ -297,17 +297,30 @@ cmd_set_url() {
   [ -f "$ENV_FILE" ] || { err "还没安装，先 ./manage.sh install"; return 1; }
   write_env PUBLIC_URL "$1"; say "公开域名已改成 $1，正在重启..."; do_stop; do_start
 }
+# sha256 of a file, portable across GNU/Linux, macOS and minimal images.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | awk '{print $1}';
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2>/dev/null | awk '{print $1}';
+  elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$1" 2>/dev/null | awk '{print $NF}';
+  else return 1; fi
+}
 cmd_install_mihomo() {
   # Download a mihomo binary for unlock detection. Installed to the app dir
   # (or the current repo when not installed) and referenced by MIHOMO_BIN.
+  # The official GitHub Release API exposes a sha256 digest per asset; verify
+  # it before writing the executable (or accept MIHOMO_SHA256 as an override).
   local target="${MIHOMO_BIN:-$INSTALL_DIR/mihomo}" version="${MIHOMO_VERSION:-v1.19.11}"
   [ -f "$target" ] && { say "mihomo 已存在：$target（删除它或设 MIHOMO_BIN 指向别处可强制重装）"; return 0; }
   need curl || return 1
-  local osn arch asset url tmp
+  local osn arch asset url tmp ext
   case "$(uname -s 2>/dev/null)" in
-    Linux|linux) osn=linux;;
-    Darwin|darwin) osn=darwin;;
-    MINGW*|MSYS*|CYGWIN*|Windows_NT) osn=windows;;
+    Linux|linux) osn=linux; ext=gz;;
+    Darwin|darwin) osn=darwin; ext=gz;;
+    MINGW*|MSYS*|CYGWIN*|Windows_NT)
+      # Official Windows assets are .zip containing mihomo*.exe, not .gz.
+      # Rather than silently producing a broken file, tell the operator.
+      err "Windows 官方发布包是 .zip（含 .exe），暂不支持自动安装；请手动下载并用 MIHOMO_BIN=<mihomo.exe 绝对路径> 指定"
+      return 1;;
     *) err "未知系统 $(uname -s)，请手动下载 mihomo 并用 MIHOMO_BIN 指定"; return 1;;
   esac
   case "$(uname -m 2>/dev/null)" in
@@ -315,7 +328,7 @@ cmd_install_mihomo() {
     aarch64|arm64) arch=arm64;;
     *) err "未知架构 $(uname -m)，请手动下载 mihomo 并用 MIHOMO_BIN 指定"; return 1;;
   esac
-  asset="mihomo-${osn}-${arch}-compatible-${version}.gz"
+  asset="mihomo-${osn}-${arch}-compatible-${version}.${ext}"
   [ "$osn" = "darwin" ] && asset="mihomo-${osn}-${arch}-${version}.gz"
   url="https://github.com/MetaCubeX/mihomo/releases/download/${version}/${asset}"
   tmp="$(mktemp)"
@@ -323,14 +336,36 @@ cmd_install_mihomo() {
   if ! curl -fL --retry 3 --max-time 180 -o "$tmp" "$url"; then
     rm -f "$tmp"; err "下载失败：网络无法访问 GitHub Release。可在本地下载后 scp 到 $target"; return 1
   fi
+  # Integrity: prefer an explicit pin, else the digest published in the
+  # release metadata. Never install a binary whose hash does not match.
+  local expected="${MIHOMO_SHA256:-}"
+  if [ -z "$expected" ] && command -v node >/dev/null 2>&1; then
+    local api meta
+    api="https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/${version}"
+    meta="$(mktemp)"
+    if curl -fsSL --max-time 30 -o "$meta" "$api" 2>/dev/null; then
+      expected="$(node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const a=(d.assets||[]).find(x=>x.name===process.argv[2]);process.stdout.write(a&&a.digest?String(a.digest).replace(/^sha256:/,""):"")' "$meta" "$asset" 2>/dev/null)"
+    fi
+    rm -f "$meta"
+  fi
+  local got; got="$(sha256_of "$tmp" 2>/dev/null | tr 'A-Z' 'a-z')"
+  expected="$(printf '%s' "$expected" | tr 'A-Z' 'a-z')"
+  if [ -n "$expected" ]; then
+    if [ -z "$got" ] || [ "$got" != "$expected" ]; then
+      rm -f "$tmp"; err "sha256 校验失败（期望 $expected，实际 ${got:-无法计算}），已放弃安装"; return 1
+    fi
+    say "sha256 校验通过：$got"
+  else
+    say "警告：未取得官方 sha256（可设 MIHOMO_SHA256=<digest> 强制校验），仅做 magic + -v 自检"
+  fi
   # gzip payload: decompress to target. Validate it starts with an ELF/MZ header.
   if ! gzip -dc "$tmp" > "$target" 2>/dev/null; then
     rm -f "$tmp" "$target"; err "解压失败，下载的文件可能已损坏"; return 1
   fi
   rm -f "$tmp"
-  chmod +x "$target" 2>/dev/null || true
+  chmod 755 "$target" 2>/dev/null || true
   local magic; magic="$(head -c 2 "$target" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-  case "$magic" in 7f45|4d5a) ;; *) err "二进制校验失败（magic=$magic），请删除 $target 后重试"; return 1;; esac
+  case "$magic" in 7f45|4d5a) ;; *) rm -f "$target"; err "二进制校验失败（magic=$magic），已删除 $target"; return 1;; esac
   # Smoke test: it must actually run and identify as mihomo, not just any ELF.
   local verout; verout="$(mktemp)"
   if ! "$target" -v >"$verout" 2>&1; then rm -f "$target" "$verout"; err "mihomo 自检失败（无法运行），请删除 $target 后重试"; return 1; fi
@@ -343,6 +378,7 @@ cmd_install_mihomo() {
     say "提示：设 UNLOCK_ENABLED=1 并在 .env 中加 MIHOMO_BIN=$target 以启用解锁检测"
   fi
 }
+
 cmd_help() {
   sed -n '2,30p' "$0" | sed 's/^# //; s/^#//'
 }

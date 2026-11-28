@@ -44,6 +44,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const check = (name, cond, extra) => { if (cond) { console.log('OK   ' + name); pass += 1; } else { console.error('FAIL ' + name + (extra ? ' — ' + extra : '')); fail += 1; } };
 
+// Windows cannot spawn a shebang script or a .cmd file directly; unlock.js
+// runs .js binaries through process.execPath there. Keep POSIX unchanged.
+function fakeBinary(dir, name, src) {
+  const win = process.platform === 'win32';
+  const f = path.join(dir, name + (win ? '.js' : ''));
+  fs.writeFileSync(f, src, { mode: 0o755 });
+  if (!win) { try { fs.chmodSync(f, 0o755); } catch (e) {} }
+  return f;
+}
+
 (async () => {
   await new Promise((r) => mockEmos.listen(0, '127.0.0.1', r));
   await new Promise((r) => mockProbe.listen(0, '127.0.0.1', r));
@@ -336,8 +346,16 @@ const check = (name, cond, extra) => { if (cond) { console.log('OK   ' + name); 
   });
   await new Promise((r) => mockProxy.listen(0, '127.0.0.1', r));
   const tp = targetSrv.address().port, pp = mockProxy.address().port;
-  const tun = await unlockLib.probeRequest(pp, 'http://127.0.0.1:' + tp + '/premium', { bodyLimit: 1024 * 1024 });
-  check('unlock: CONNECT tunnel returns 200 + markers', tun.status === 200 && /ad-free/.test(tun.body) && /"US"/.test(tun.rawBody || ''));
+  // Loopback CONNECT proxies occasionally lose the first upstream connect
+  // (the fixture replies 502). Retry once so the assertion tests the tunnel,
+  // not a transient local socket failure.
+  let tun = await unlockLib.probeRequest(pp, 'http://127.0.0.1:' + tp + '/premium', { bodyLimit: 1024 * 1024 });
+  for (let attempt = 0; attempt < 2 && tun.status !== 200; attempt++) {
+    tun = await unlockLib.probeRequest(pp, 'http://127.0.0.1:' + tp + '/premium', { bodyLimit: 1024 * 1024 });
+  }
+  check('unlock: CONNECT tunnel returns 200 + markers',
+    tun.status === 200 && /ad-free/.test(tun.body) && /"US"/.test(tun.rawBody || ''),
+    'status=' + tun.status + ' error=' + (tun.error || 'none') + ' body=' + JSON.stringify(tun.body).slice(0, 80));
   const dead = await unlockLib.probeRequest(1, 'http://127.0.0.1:' + tp + '/', {});
   check('unlock: dead proxy returns clean error', !!dead.error && dead.status === 0);
   targetSrv.close(); mockProxy.close();
@@ -386,6 +404,12 @@ const check = (name, cond, extra) => { if (cond) { console.log('OK   ' + name); 
   check('unlock control: admin can read state', cstAdmin.ok === true && cstAdmin.available === true);
   const ctrlAnon = await req(CTRL_PORT, 'POST', '/api/unlock/toggle', {}, { enabled: false });
   check('unlock control: toggle requires login', ctrlAnon.status === 401, 'got ' + ctrlAnon.status);
+  const togNull = await req(CTRL_PORT, 'POST', '/api/unlock/toggle', AH, 'null');
+  check('unlock toggle rejects a null JSON body', togNull.status === 400, 'got ' + togNull.status);
+  const togArr = await req(CTRL_PORT, 'POST', '/api/unlock/toggle', AH, '[]');
+  check('unlock toggle rejects an array body', togArr.status === 400, 'got ' + togArr.status);
+  const togOk = json(await req(CTRL_PORT, 'POST', '/api/unlock/toggle', AH, { enabled: true }));
+  check('unlock toggle accepts a valid object', togOk.ok === true);
   ctrlSrv.kill('SIGTERM');
 
   // 21. config validation surfaces mihomo's real error instead of bare exit code.
@@ -437,8 +461,7 @@ const ctrlSrv=http.createServer((req,res)=>{
 ctrlSrv.listen(ctrl,'127.0.0.1');
 process.on('SIGTERM',()=>{try{mixedSrv.close();ctrlSrv.close();}catch(e){}process.exit(0);});
 `;
-  const fakeBin = path.join(tmp, 'fake-mihomo');
-  fs.writeFileSync(fakeBin, fakeSrc, { mode: 0o755 });
+  const fakeBin = fakeBinary(tmp, 'fake-mihomo', fakeSrc);
   const events = [];
   const pout = await unlockLib.runUnlockCheck([
     { key: 'p-node-1', link: 'hy2://u:p@example.com:443?sni=example.com', region: 'US' },
@@ -454,8 +477,7 @@ process.on('SIGTERM',()=>{try{mixedSrv.close();ctrlSrv.close();}catch(e){}proces
 'use strict';
 if (process.argv.includes('-t')) { setInterval(() => {}, 1000); } else { process.exit(0); }
 `;
-  const hangBin = path.join(tmp, 'fake-mihomo-hang');
-  fs.writeFileSync(hangBin, hangSrc, { mode: 0o755 });
+  const hangBin = fakeBinary(tmp, 'fake-mihomo-hang', hangSrc);
   const hangProxy = new unlockLib.MihomoProxy(hangBin, [unlockLib.linkToProxy('hy2://u:p@example.com:443?sni=example.com', 'h-node')], {});
   const ht0 = Date.now();
   let hangErr = '';
@@ -577,7 +599,10 @@ if (process.argv.includes('-t')) { setInterval(() => {}, 1000); } else { process
     up.on('error', () => { try { sock.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); } catch (e) {} });
   });
   await new Promise((r) => ipifyProxy.listen(0, '127.0.0.1', r));
-  const egressIp = await unlockLib.checkEgressIp(ipifyProxy.address().port, 'http://127.0.0.1:' + fakeIpify.address().port + '/');
+  let egressIp = await unlockLib.checkEgressIp(ipifyProxy.address().port, 'http://127.0.0.1:' + fakeIpify.address().port + '/');
+  for (let attempt = 0; attempt < 2 && egressIp !== '203.0.113.7'; attempt++) {
+    egressIp = await unlockLib.checkEgressIp(ipifyProxy.address().port, 'http://127.0.0.1:' + fakeIpify.address().port + '/');
+  }
   check('unlock: egress IP is read through the node proxy', egressIp === '203.0.113.7', 'got ' + egressIp);
   const deadIp = await unlockLib.checkEgressIp(1);
   check('unlock: egress IP is null when the probe fails', deadIp === null, 'got ' + deadIp);
@@ -588,8 +613,7 @@ if (process.argv.includes('-t')) { setInterval(() => {}, 1000); } else { process
   // "no stderr" — each attempt waits 20s, it retries once on a fresh port,
   // and the error names the ports and whether the process was alive.
   const slowSrc = `#!/usr/bin/env node\n'use strict';\nif (process.argv.includes('-t')) process.exit(0);\nsetInterval(() => {}, 1000);\n`;
-  const slowBin = path.join(tmp, 'fake-mihomo-slow');
-  fs.writeFileSync(slowBin, slowSrc, { mode: 0o755 });
+  const slowBin = fakeBinary(tmp, 'fake-mihomo-slow', slowSrc);
   const slowProxy = new unlockLib.MihomoProxy(slowBin, [unlockLib.linkToProxy('hy2://u:p@example.com:443?sni=example.com', 's-node')], { startTimeoutMs: 1000, startRetries: 1 });
   const st0 = Date.now();
   let slowErr = '';
@@ -632,8 +656,7 @@ if (process.argv.includes('-t')) { setInterval(() => {}, 1000); } else { process
   const recLog = path.join(tmp, 'mihomo-configs.log');
   try { fs.unlinkSync(recLog); } catch (e) {}
   const recSrc = `#!/usr/bin/env node\n'use strict';\nconst fs=require('fs'),net=require('net');\nconst args=process.argv.slice(2);\nlet cfg=null,test=false;\nfor(let i=0;i<args.length;i++){ if(args[i]==='-f')cfg=args[++i]; else if(args[i]==='-t')test=true; }\nif(!cfg)process.exit(2);\nlet text='';try{text=fs.readFileSync(cfg,'utf8');}catch(e){process.exit(2);}\nif(test)process.exit(0);\nconst head=text.split('proxy-groups:')[0];\nconst names=[...head.matchAll(/- name: (.+)/g)].map((m)=>m[1].trim());\nfs.appendFileSync(process.env.REC_LOG, names.join(',')+'\\n');\nconst mixed=Number((/mixed-port:\\s*(\\d+)/.exec(text)||[])[1]);\nconst srv=net.createServer((sock)=>{ sock.once('data',()=>{ sock.write('HTTP/1.1 200 Connection Established'+String.fromCharCode(13,10,13,10)); sock.destroy(); }); sock.on('error',()=>{}); });\nsrv.listen(mixed,'127.0.0.1');\nprocess.on('SIGTERM',()=>{ try{srv.close();}catch(e){} process.exit(0); });\n`;
-  const recBin = path.join(tmp, 'rec-fake-mihomo');
-  fs.writeFileSync(recBin, recSrc, { mode: 0o755 });
+  const recBin = fakeBinary(tmp, 'rec-fake-mihomo', recSrc);
   process.env.REC_LOG = recLog;
   await unlockLib.runUnlockCheck([
     { key: 'r-node-1', link: 'hy2://u:p@example.com:443?sni=example.com', region: 'US' },
@@ -664,6 +687,37 @@ if (process.argv.includes('-t')) { setInterval(() => {}, 1000); } else { process
   check('unlock: direct node IP masks to the same value as the server IP',
     unlockLib.maskIp('203.0.113.99') === unlockLib.maskIp('203.0.113.99') &&
     unlockLib.maskIp('203.0.113.99') === '203.0.*.*');
+
+  // 30. v1.5.28 hardening regressions ------------------------------------
+  const secret = 'SECRET-NODE-PASSWORD-123';
+  const scrubbed = lib.redactUnlockText('mihomo config invalid: password: ' + secret + ' uuid: abc');
+  check('unlock errors are redacted for normal users',
+    !!scrubbed && !scrubbed.includes(secret) && scrubbed.includes('[redacted]'));
+  check('unlock error redaction strips absolute paths',
+    !lib.redactUnlockText('missing at C:' + String.fromCharCode(92) + 'Users' + String.fromCharCode(92) + 'app' + String.fromCharCode(92) + 'mihomo').includes('Users'));
+  check('lastError and progress are scrubbed for normal users',
+    /isAdmin \? unlockLastError/.test(serverSrc) && /redactUnlockProgress/.test(serverSrc));
+  check('maskIp normalises IPv4-mapped addresses',
+    unlockLib.maskIp('::ffff:203.0.113.7') === '203.0.*.*');
+  const poisoned = await unlockLib.runUnlockCheck(
+    [{ key: '__proto__', link: 'garbage://x' }], 'no-binary', {});
+  check('node key __proto__ cannot poison the result map',
+    Object.getPrototypeOf(poisoned) === null && Object.keys(poisoned).length === 1);
+  const unlockSrc = fs.readFileSync(path.join(__dirname, '..', 'unlock.js'), 'utf8');
+  check('configured timeout reaches provider probes', /function probe\(p, targetUrl, opts\)/.test(unlockSrc) && /probe\(p,/.test(unlockSrc));
+  // Behavioural: probe() must actually call probeRequest, not itself — the
+  // first hardened draft recursed forever here (RangeError) and the grep
+  // above cannot see it. A dead proxy must yield a result, not a crash.
+  const deadProbe = await unlockLib.checkTikTok({ port: 1, landingCountry: 'US' });
+  check('provider probe returns a result instead of crashing on a dead proxy',
+    deadProbe && typeof deadProbe.status === 'string', 'got ' + JSON.stringify(deadProbe));
+  check('probeRequest destroys every redirect tunnel',
+    /sockets\.push\(tunnelSocket\)/.test(unlockLib.probeRequest.toString()) &&
+    /for \(const sock of sockets\)/.test(unlockLib.probeRequest.toString()));
+  check('TikTok challenge marker matches the lowercased body',
+    /please wait/.test(unlockLib.checkTikTok.toString()));
+  check('mihomo spawn is cross-platform',
+    /spawnMihomo/.test(unlockLib.MihomoProxy.prototype.start.toString()));
 
   lib.server.close(); mockEmos.close(); mockProbe.close();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* noop */ }

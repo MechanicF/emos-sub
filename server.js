@@ -1,4 +1,4 @@
-// EMOS-gated sing-box gateway v1.5.28 — zero dependencies.
+// EMOS-gated sing-box gateway v1.5.29 — zero dependencies.
 // Node >= 18 (uses global fetch). Run: node server.js  (PORT env, default 3000)
 // Scope: EMOS login -> carrot > 500 -> console (nodes + per-user sub links)
 // + NODE TOTAL traffic only, from https://1e.lol/api/nodes. NO per-user traffic.
@@ -28,7 +28,7 @@ const net = require('net');
 const unlockLib = require('./unlock');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const VERSION = '1.5.28';
+const VERSION = '1.5.29';
 const CONFIG_PATH = path.join(__dirname, 'config', 'nodes.json');
 const CLASH_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'clash.yaml');
 const SINGBOX_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'singbox.json');
@@ -93,12 +93,32 @@ function loadUnlock() {
     }
   } catch (e) { /* first run or unreadable — start empty */ }
 }
+function redactUnlockText(text) {
+  if (typeof text !== 'string' || !text) return null;
+  let t = text;
+  // Strip credential-looking values before they ever leave the process.
+  t = t.replace(/((?:password|passwd|uuid|pbk|public-key|token|authorization|cookie|secret|obfs-password)\s*[:=]\s*)([^\s,;'"\]]+)/gi, '$1[redacted]');
+  // Absolute paths (Windows and POSIX) reveal the install layout.
+  t = t.replace(/[A-Za-z]:\\[^\s'"\]]+/g, '[path]');
+  t = t.replace(/(?:^|\s)\/(?:[^\s/]+\/)+[^\s/'"\]]+/g, ' [path]');
+  return t.length > 160 ? t.slice(0, 160) + '…' : t;
+}
+function redactUnlockProgress(progress) {
+  if (!progress || typeof progress !== 'object') return progress;
+  const p = Object.assign({}, progress);
+  if (p.error) p.error = redactUnlockText(p.error);
+  return p;
+}
 function unlockPublic(isAdmin) {
   const results = {};
+  const liveKeys = new Set(NODES.map((n) => n.key));
   for (const [key, v] of Object.entries(unlockData.results)) {
+    // Stale entries (node deleted since the last scan) must not keep leaking
+    // that node's key and egress IP to every logged-in user.
+    if (liveKeys.size && !liveKeys.has(key)) continue;
     // strip anything that could carry node credentials; expose only status
     const out = { updatedAt: v && v.updatedAt ? v.updatedAt : null };
-    if (v && v.error) out.error = v.error;
+    if (v && v.error) out.error = isAdmin ? v.error : redactUnlockText(v.error);
     if (v && v.ip) {
       out.ip = unlockLib.maskIp(v.ip); // masked: full IP never leaves the server
       // A node's egress IP equal to the server's own direct IP means its
@@ -118,8 +138,10 @@ function unlockPublic(isAdmin) {
     results[key] = out;
   }
   const pub = { ok: true, enabled: unlockRuntimeEnabled, available: UNLOCK_ENABLED,
-    running: unlockRunning, updatedAt: unlockData.updatedAt, lastError: unlockLastError,
-    progress: unlockProgress, providers: unlockLib.PROVIDERS, results,
+    running: unlockRunning, updatedAt: unlockData.updatedAt,
+    lastError: isAdmin ? unlockLastError : redactUnlockText(unlockLastError),
+    progress: isAdmin ? unlockProgress : redactUnlockProgress(unlockProgress),
+    providers: unlockLib.PROVIDERS, results,
     serverIp: unlockData.serverIp ? unlockLib.maskIp(unlockData.serverIp) : null };
   if (isAdmin && unlockData.serverIp) pub.serverIpFull = unlockData.serverIp;
   return pub;
@@ -135,8 +157,8 @@ async function runUnlock() {
 // before returning (avoids a false "finished" on the client's first poll).
 async function doUnlock() {
   if (!fs.existsSync(MIHOMO_BIN)) {
-    unlockLastError = 'mihomo binary not found at ' + MIHOMO_BIN + ' — run ./manage.sh install-mihomo';
-    console.error('Unlock check skipped:', unlockLastError);
+    unlockLastError = 'mihomo binary not found (' + path.basename(MIHOMO_BIN) + ') — run ./manage.sh install-mihomo';
+    console.error('Unlock check skipped: mihomo binary not found at ' + MIHOMO_BIN);
     return;
   }
   const nodes = NODES.map((n) => ({ key: n.key, link: n.link || n.hy2_link || null, region: n.region || n.country || '' }));
@@ -2849,7 +2871,10 @@ const server = http.createServer(async (req, res) => {
       if (!UNLOCK_ENABLED) return sendJson(res, 400, { ok: false, error: 'unlock detection is disabled by environment (UNLOCK_ENABLED=0)' });
       let body;
       try { body = await readBody(req); } catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
-      unlockRuntimeEnabled = body.enabled === undefined ? !unlockRuntimeEnabled : !!body.enabled;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return sendJson(res, 400, { ok: false, error: 'expected a JSON object with an optional boolean "enabled"' });
+      }
+      unlockRuntimeEnabled = typeof body.enabled === 'boolean' ? body.enabled : !unlockRuntimeEnabled;
       atomicWriteUnlock();
       return sendJson(res, 200, { ok: true, enabled: unlockRuntimeEnabled });
     }
@@ -2909,5 +2934,5 @@ const HTML_RENDERED = HTML.split('{{VERSION}}').join(VERSION);
 const ADMIN_HTML_RENDERED = ADMIN_HTML.split('{{VERSION}}').join(VERSION);
 
 // Pure helpers exported for test/check-pages.js unit tests (no server started).
-module.exports = { server, monthEndExpireMs, normalizeExpiry, validateProbeId, parseHy2, parseVless, resolveClientIp, pickClientIp, normalizeIp, ipDiagnostics, safeDecode, unlockPublic, runUnlock, doUnlock, VERSION };
+module.exports = { server, monthEndExpireMs, normalizeExpiry, validateProbeId, parseHy2, parseVless, resolveClientIp, pickClientIp, normalizeIp, ipDiagnostics, safeDecode, unlockPublic, redactUnlockText, runUnlock, doUnlock, VERSION };
 

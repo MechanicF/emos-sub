@@ -14,6 +14,10 @@ const { spawn } = require('child_process');
 // xykt/IPQuality order: TikTok, Disney+, Netflix, YouTube, AmazonPV, Reddit, ChatGPT.
 const PROVIDERS = ['tiktok', 'disney', 'netflix', 'youtube_premium', 'amazonpv', 'reddit', 'chatgpt'];
 const DEFAULT_TIMEOUT_MS = 8000;
+// These are the PUBLIC browser constants from the IPQuality/ip.sh reference
+// script, not account credentials. They can expire, so allow an override.
+const DISNEY_BEARER = process.env.EMOS_DISNEY_BEARER || 'Bearer ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84';
+const YOUTUBE_COOKIE = process.env.EMOS_YOUTUBE_COOKIE || 'YSC=FSCWhKo2Zgw; VISITOR_PRIVACY_METADATA=CgJERRIEEgAgYQ%3D%3D; PREF=f7=4000; __Secure-YEC=CgtRWTBGTFExeV9Iayjele2yBjIKCgJERRIEEgAgYQ%3D%3D; SOCS=CAISOAgDEitib3FfaWRlbnRpZnlmcm9udGVuZHVpc2VydmVyXzIwMjQwNTI2LjAxX3AwGgV6aC1DTiACGgYIgMnpsgY; VISITOR_INFO1_LIVE=Di84mAIbgKY; __Secure-BUCKET=CGQ';
 
 // ---------- pure helpers (exported for tests) ----------
 function yamlQuote(v) { return JSON.stringify(String(v == null ? '' : v)); }
@@ -152,15 +156,17 @@ function probeRequest(proxyPort, targetUrl, opts) {
 
   return new Promise((resolve) => {
     let redirects = 0;
-    let socket;
     let settled = false;
-    const agent = new http.Agent({ keepAlive: false });
+    const sockets = [];  // every CONNECT tunnel opened by this call
+    const agents = [];   // every agent bound to one of those tunnels
     const done = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(overallTimer);
-      try { if (socket) socket.destroy(); } catch (e) {}
-      agent.destroy();
+      for (const a of agents) { try { a.destroy(); } catch (e) {} }
+      // A redirect opens a fresh tunnel; destroying only the last one used to
+      // leave every earlier socket (and its fd) open until the OS timed it out.
+      for (const sock of sockets) { try { sock.destroy(); } catch (e) {} }
       resolve(result);
     };
     const overallTimer = setTimeout(() => {
@@ -170,13 +176,15 @@ function probeRequest(proxyPort, targetUrl, opts) {
     function run(currentUrl) {
       const u = new URL(currentUrl);
       const port = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80);
+      const agent = new http.Agent({ keepAlive: false });
+      agents.push(agent);
       const req = http.request({
         host: '127.0.0.1', port: proxyPort, method: 'CONNECT',
         path: u.hostname + ':' + port,
         agent, timeout: timeoutMs,
       });
       req.on('connect', (res, tunnelSocket) => {
-        socket = tunnelSocket;
+        sockets.push(tunnelSocket);
         if (res.statusCode !== 200) return done({ status: 0, url: currentUrl, body: '', error: 'proxy_connect_' + res.statusCode });
 
         // The inner HTTP request must be pinned to the CONNECT socket. For
@@ -192,6 +200,7 @@ function probeRequest(proxyPort, targetUrl, opts) {
           // a request option with `agent:false` is ignored by some Node
           // versions -> the request opens its own DIRECT socket.
           const wireAgent = new http.Agent({ keepAlive: false });
+          agents.push(wireAgent);
           wireAgent.createConnection = () => wire;
           const treq = http.request({
             host: u.hostname, port, path: u.pathname + u.search, method,
@@ -227,7 +236,7 @@ function probeRequest(proxyPort, targetUrl, opts) {
 
         if (u.protocol === 'https:') {
           const tlsSock = tls.connect({ socket: tunnelSocket, servername: u.hostname });
-          socket = tlsSock;
+          sockets.push(tlsSock);
           tlsSock.once('secureConnect', () => sendRequest(tlsSock));
           tlsSock.once('error', (e) => done({ status: 0, url: currentUrl, body: '', error: 'tls_' + e.message }));
         } else {
@@ -242,6 +251,14 @@ function probeRequest(proxyPort, targetUrl, opts) {
   });
 }
 
+// Bind a provider probe to the caller-configured timeout (opts.timeout was
+// previously accepted by runUnlockCheck but never reached probeRequest).
+function probe(p, targetUrl, opts) {
+  const extra = Object.assign({}, opts || {});
+  if (p && p.timeout && !extra.timeout) extra.timeout = p.timeout;
+  return probeRequest(p.port, targetUrl, extra);
+}
+
 // ---------- 7 providers (ported from xykt/IPQuality ip.sh) ----------
 // Status: unlocked | blocked | failed | restricted(partial) ...
 // No DNS "native vs dns" determination: it only reflects this server's own
@@ -251,10 +268,10 @@ function res(provider, status, extra) { return Object.assign({ provider, status 
 function extract(pattern, text) { const m = pattern.exec(text || ''); return m ? m[1] : ''; }
 
 async function checkTikTok(p) {
-  const r = await probeRequest(p.port, 'https://www.tiktok.com/', { bodyLimit: 512 * 1024 });
+  const r = await probe(p, 'https://www.tiktok.com/', { bodyLimit: 512 * 1024 });
   if (r.error) return res('tiktok', 'failed', { reason: r.error });
-  if (/Please wait\.\.\./.test(r.body)) {
-    const r2 = await probeRequest(p.port, 'https://www.tiktok.com/explore', { bodyLimit: 512 * 1024 });
+  if (/please wait\.\.\./i.test(r.body)) {
+    const r2 = await probe(p, 'https://www.tiktok.com/explore', { bodyLimit: 512 * 1024 });
     if (r2.error) return res('tiktok', 'failed', { reason: r2.error });
     if (/屏蔽|not available/i.test(r2.body)) return res('tiktok', 'blocked');
     const reg = extract(/"region":"?([A-Za-z]{2})"?/i, r2.rawBody || '').toUpperCase();
@@ -268,9 +285,9 @@ async function checkTikTok(p) {
 
 async function checkNetflix(p) {
   const H = { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' };
-  const a = await probeRequest(p.port, 'https://www.netflix.com/title/81280792', { headers: H, bodyLimit: 512 * 1024 });
+  const a = await probe(p, 'https://www.netflix.com/title/81280792', { headers: H, bodyLimit: 512 * 1024 });
   if (a.error) return res('netflix', 'error', { reason: a.error });
-  const b = await probeRequest(p.port, 'https://www.netflix.com/title/70143836', { headers: H, bodyLimit: 512 * 1024 });
+  const b = await probe(p, 'https://www.netflix.com/title/70143836', { headers: H, bodyLimit: 512 * 1024 });
   if (b.error) return res('netflix', 'error', { reason: b.error });
   if ([a, b].some((x) => /nsez-403/.test(x.body + ' ' + x.url))) return res('netflix', 'restricted', { reason: 'nsez_403' });
   if ([a, b].some((x) => x.status >= 400)) return res('netflix', 'restricted', { reason: 'status_' + a.status + '_' + b.status });
@@ -282,8 +299,8 @@ async function checkNetflix(p) {
 }
 
 async function checkDisney(p) {
-  const bearer = 'Bearer ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84';
-  const dev = await probeRequest(p.port, 'https://disney.api.edge.bamgrid.com/devices', {
+  const bearer = DISNEY_BEARER;
+  const dev = await probe(p, 'https://disney.api.edge.bamgrid.com/devices', {
     method: 'POST', headers: { Authorization: bearer, 'Content-Type': 'application/json; charset=UTF-8' },
     body: '{"deviceFamily":"browser","applicationRuntime":"chrome","deviceProfile":"windows","attributes":{}}',
   });
@@ -291,7 +308,7 @@ async function checkDisney(p) {
   if (/403 error/.test(dev.body)) return res('disney', 'restricted', { reason: 'ip_banned' });
   const assertion = extract(/"assertion"\s*:\s*"([^"]+)"/i, dev.rawBody || '');
   if (!assertion) return res('disney', 'unknown', { reason: 'assertion_missing' });
-  const tok = await probeRequest(p.port, 'https://disney.api.edge.bamgrid.com/token', {
+  const tok = await probe(p, 'https://disney.api.edge.bamgrid.com/token', {
     method: 'POST', headers: { Authorization: bearer, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&latitude=0&longitude=0&platform=browser&subject_token=' + assertion + '&subject_token_type=urn%3Abamtech%3Aparams%3Aoauth%3Atoken-type%3Adevice',
   });
@@ -299,7 +316,7 @@ async function checkDisney(p) {
   if (/forbidden-location|403 error/.test(tok.body)) return res('disney', 'restricted', { reason: 'ip_banned' });
   const refresh = extract(/"refresh_token"\s*:\s*"([^"]+)"/i, tok.rawBody || '');
   if (!refresh) return res('disney', 'unknown', { reason: 'refresh_token_missing' });
-  const graph = await probeRequest(p.port, 'https://disney.api.edge.bamgrid.com/graph/v1/device/graphql', {
+  const graph = await probe(p, 'https://disney.api.edge.bamgrid.com/graph/v1/device/graphql', {
     method: 'POST', headers: { Authorization: bearer, 'Content-Type': 'application/json' },
     body: JSON.stringify({ query: 'mutation refreshToken($input: RefreshTokenInput!) { refreshToken(refreshToken: $input) { activeSession { sessionId } } }', variables: { input: { refreshToken: refresh } } }),
   });
@@ -314,8 +331,8 @@ async function checkDisney(p) {
 }
 
 async function checkYoutube(p) {
-  const cookie = 'YSC=FSCWhKo2Zgw; VISITOR_PRIVACY_METADATA=CgJERRIEEgAgYQ%3D%3D; PREF=f7=4000; __Secure-YEC=CgtRWTBGTFExeV9Iayjele2yBjIKCgJERRIEEgAgYQ%3D%3D; SOCS=CAISOAgDEitib3FfaWRlbnRpZnlmcm9udGVuZHVpc2VydmVyXzIwMjQwNTI2LjAxX3AwGgV6aC1DTiACGgYIgMnpsgY; VISITOR_INFO1_LIVE=Di84mAIbgKY; __Secure-BUCKET=CGQ';
-  const r = await probeRequest(p.port, 'https://www.youtube.com/premium', { headers: { Cookie: cookie }, bodyLimit: 1024 * 1024 });
+  const cookie = YOUTUBE_COOKIE;
+  const r = await probe(p, 'https://www.youtube.com/premium', { headers: { Cookie: cookie }, bodyLimit: 1024 * 1024 });
   if (r.error) return res('youtube_premium', 'error', { reason: r.error });
   if (r.status >= 200 && r.status < 400) {
     if (/www\.google\.cn/.test(r.body)) return res('youtube_premium', 'restricted', { region: 'CN', reason: 'google_cn' });
@@ -328,22 +345,22 @@ async function checkYoutube(p) {
 }
 
 async function checkOpenai(p) {
-  const a = await probeRequest(p.port, 'https://api.openai.com/compliance/cookie_requirements', {
+  const a = await probe(p, 'https://api.openai.com/compliance/cookie_requirements', {
     headers: { Accept: '*/*', Authorization: 'Bearer null', 'Content-Type': 'application/json', Origin: 'https://platform.openai.com', Referer: 'https://platform.openai.com/' },
   });
   if (a.error) return res('chatgpt', 'error', { reason: a.error });
-  const b = await probeRequest(p.port, 'https://ios.chat.openai.com/', { headers: { Accept: '*/*;q=0.8,application/signed-exchange;v=b3;q=0.7' } });
+  const b = await probe(p, 'https://ios.chat.openai.com/', { headers: { Accept: '*/*;q=0.8,application/signed-exchange;v=b3;q=0.7' } });
   if (b.error) return res('chatgpt', 'error', { reason: b.error });
   let aBlocked = /unsupported_country/.test(a.body), bBlocked = /vpn/.test(b.body);
   // IPQuality: if the API says unsupported_country, double-check by fetching
   // chatgpt.com/favicon.ico — if it is NOT 403 the block is a false positive.
   if (aBlocked) {
-    const fav = await probeRequest(p.port, 'https://chatgpt.com/favicon.ico', { bodyLimit: 4096 });
+    const fav = await probe(p, 'https://chatgpt.com/favicon.ico', { bodyLimit: 4096 });
     if (!fav.error && fav.status !== 403) aBlocked = false;
   }
   let region = '';
   try {
-    const t = await probeRequest(p.port, 'https://chat.openai.com/cdn-cgi/trace', { bodyLimit: 4096 });
+    const t = await probe(p, 'https://chat.openai.com/cdn-cgi/trace', { bodyLimit: 4096 });
     if (!t.error) region = extract(/loc=([A-Za-z]{2})/i, t.rawBody || '').toUpperCase();
   } catch (e) { /* region is optional */ }
   if (!aBlocked && !bBlocked) return res('chatgpt', 'available', { region });
@@ -352,7 +369,7 @@ async function checkOpenai(p) {
 }
 
 async function checkAmazonPv(p) {
-  const r = await probeRequest(p.port, 'https://www.primevideo.com/', { bodyLimit: 512 * 1024 });
+  const r = await probe(p, 'https://www.primevideo.com/', { bodyLimit: 512 * 1024 });
   if (r.error) return res('amazonpv', 'failed', { reason: r.error });
   const region = extract(/"currentTerritory"\s*:\s*"([A-Z]{2})"/i, r.rawBody || '').toUpperCase();
   if (region) return res('amazonpv', 'unlocked', { region });
@@ -365,7 +382,7 @@ async function checkReddit(p) {
     Referer: 'https://www.reddit.com/', Origin: 'https://www.reddit.com',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
   };
-  const r = await probeRequest(p.port, 'https://www.reddit.com/svc/shreddit/reddit-chat', { headers, bodyLimit: 512 * 1024 });
+  const r = await probe(p, 'https://www.reddit.com/svc/shreddit/reddit-chat', { headers, bodyLimit: 512 * 1024 });
   if (r.error) return res('reddit', 'failed', { reason: r.error });
   if (r.status === 403 || /blocked|forbidden/i.test(r.body)) return res('reddit', 'blocked');
   if (r.status === 200) {
@@ -416,6 +433,16 @@ class MihomoProxy {
     this.port = null;
     this.controller = null;
   }
+  // Windows cannot exec a shebang script or a .cmd via spawn(); run .js/.mjs
+  // through the current Node interpreter instead. Linux/macOS keep the
+  // binary path unchanged.
+  spawnMihomo(args, stdio) {
+    const bin = String(this.binary);
+    const viaNode = process.platform === 'win32' && /\.(?:js|mjs|cjs)$/i.test(bin);
+    return spawn(viaNode ? process.execPath : bin,
+      viaNode ? [bin].concat(args) : args,
+      { stdio, windowsHide: true });
+  }
   async start() {
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emos-unlock-'));
     this.port = 20000 + Math.floor(Math.random() * 15000);
@@ -430,9 +457,7 @@ class MihomoProxy {
     // Bound it: a binary that hangs on -t used to wedge the whole run
     // forever (no timeout), leaving the UI stuck on "检测中…" with no way
     // to tell. Kill it after 10s and fail loudly instead.
-    const test = spawn(this.binary, ['-d', this.dir, '-t', '-f', cfgPath], {
-      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-    });
+    const test = this.spawnMihomo(['-d', this.dir, '-t', '-f', cfgPath], ['ignore', 'pipe', 'pipe']);
     let testErr = '';
     if (test.stderr) test.stderr.on('data', (c) => { testErr += c.toString(); if (testErr.length > 4000) testErr = testErr.slice(-4000); });
     if (test.stdout) test.stdout.on('data', (c) => { testErr += c.toString(); if (testErr.length > 4000) testErr = testErr.slice(-4000); });
@@ -471,9 +496,7 @@ class MihomoProxy {
         this.controller = this.port + 1;
         writeCfg();
       }
-      this.proc = spawn(this.binary, ['-d', this.dir, '-f', cfgPath], {
-        stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true,
-      });
+      this.proc = this.spawnMihomo(['-d', this.dir, '-f', cfgPath], ['ignore', 'ignore', 'pipe']);
       activeProxies.add(this);
       // Keep stderr so a startup failure reports the real reason (port clash,
       // bad field, missing geo data) rather than just an exit code.
@@ -541,6 +564,8 @@ async function checkEgressIp(port, url) {
 // IPv6 keeps the first two groups and masks the rest.
 function maskIp(ip) {
   if (!ip || typeof ip !== 'string') return ip;
+  const mapped = ip.replace(/^::ffff:/i, '');
+  if (mapped !== ip) return maskIp(mapped); // ::ffff:203.0.113.7 -> 203.0.*.*
   const v4 = ip.split('.');
   if (v4.length === 4 && v4.every((o) => /^\d{1,3}$/.test(o))) return v4.slice(0, 2).join('.') + '.*.*';
   if (ip.indexOf(':') >= 0) {
@@ -583,7 +608,8 @@ async function fetchDirectIp(url) {
 // (see runUnlockCheck). The egress IP is fetched first, alone, before the
 // 7 provider probes; the providers still run in parallel.
 async function checkNodeOnProxy(port, node, opts) {
-  const p = { port, landingCountry: String(node.region || node.country || '').toUpperCase().slice(0, 2) };
+  const p = { port, landingCountry: String(node.region || node.country || '').toUpperCase().slice(0, 2),
+    timeout: (opts && opts.timeout) || undefined };
   const ip = await checkEgressIp(port);
   const entries = await Promise.all(PROVIDERS.map(async (provider) => {
     try { return [provider, await CHECKERS[provider](p)]; }
@@ -600,7 +626,7 @@ async function checkNodeOnProxy(port, node, opts) {
 // onProgress(key, status, result) is optional for live UI updates.
 async function runUnlockCheck(nodes, binary, opts) {
   opts = opts || {};
-  const out = {};
+  const out = Object.create(null); // node keys are untrusted (slugify allows __proto__)
   const usable = [];
   for (const n of nodes) {
     const proxy = n.link ? linkToProxy(n.link, n.key) : null;

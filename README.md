@@ -2,7 +2,7 @@
 
 EMOS 登录核验萝卜余额，**严格大于门槛（默认 500，可在后台改）**才能进控制台、领取每人专属的订阅链接。节点流量取自 1e.lol 探针的整机总流量，不做每人用量统计。
 
-当前版本：**v1.5.28**（2026-11-28，IPQuality 风格解锁检测版）
+当前版本：**v1.5.29**（2026-11-28，IPQuality 风格解锁检测版）
 
 零依赖 Node.js（Node ≥ 18），不用 `npm install`。`server.js` + `unlock.js`（解锁探测）+ `config/` + `manage.sh`。解锁检测需要额外的 mihomo 二进制（见下）。
 
@@ -56,11 +56,13 @@ PORT=3000 ADMIN_TOKEN=你的口令 node server.js
 UNLOCK_ENABLED=1
 ```
 
+安装时会用 GitHub Release API 返回的官方 `sha256` digest 校验下载包，也可设 `MIHOMO_SHA256=<digest>` 手动钉死；校验不通过直接放弃安装，不会留下可疑二进制。若网络取不到 digest，会打印警告并退回 magic + `mihomo -v` 自检。Windows 官方发布包是 `.zip`（含 `.exe`），暂不支持自动安装，请手动下载后用 `MIHOMO_BIN` 指向 `mihomo.exe` 绝对路径。
+
 **后台开关**：解锁检测的开关与「立即检测」按钮在后台（`/admin`）节点 Tab 里，只有管理员能操作；前台控制台只展示解锁结果和状态，不再放控制按钮。开关是运行时状态，会写进 `config/unlock.json`，重启后保持；「立即检测」手动触发一次全量探测，页面每秒轮询直到完成。关闭后 24H 定时和立即检测都不再运行。注意 `UNLOCK_ENABLED` 环境变量是总闸：没设它时后台按钮会禁用，需改 `.env` 并重启。检测进行时会显示进度（第几个节点/共几个、已完成几个、已用时几秒和进度条），单个节点超过 30 秒会提示“可能卡住”。
 
 **排错**：若展开显示 `检测失败：mihomo exited with 2`，这是 mihomo 配置校验失败。现在服务会先用 `mihomo -t` 校验并把 mihomo 的 stderr 原文带进错误信息，页面会显示具体原因（如某个字段不被当前版本接受、端口冲突等），不再是干巴巴的退出码。同时已去掉部分版本会拒绝的空 `reality-opts.short-id`。修复后点「立即检测」重试即可。
 
-可选环境变量：`MIHOMO_BIN`（二进制路径，默认安装目录下的 `mihomo`）、`MIHOMO_VERSION`（默认 `v1.19.11`）、`EMOS_UNLOCK_FILE`（结果文件，默认 `config/unlock.json`）。不设 `UNLOCK_ENABLED=1` 时功能完全关闭，不下载、不启动任何子进程。
+可选环境变量：`MIHOMO_BIN`（二进制路径，默认安装目录下的 `mihomo`）、`MIHOMO_VERSION`（默认 `v1.19.11`）、`MIHOMO_SHA256`（手动指定官方 digest）、`EMOS_UNLOCK_FILE`（结果文件，默认 `config/unlock.json`）、`EMOS_DISNEY_BEARER` / `EMOS_YOUTUBE_COOKIE`（覆盖解锁探针里来自公开脚本的浏览器常量；不是账号凭证，过期后可自行替换）。不设 `UNLOCK_ENABLED=1` 时功能完全关闭，不下载、不启动任何子进程。
 
 **注意**：
 - mihomo 是唯一的外部二进制依赖；Node 侧仍零依赖、不用 `npm install`
@@ -135,6 +137,8 @@ UNLOCK_ENABLED=1
 | `MIHOMO_BIN` | 安装目录/mihomo | mihomo 二进制路径 |
 | `MIHOMO_VERSION` | v1.19.11 | `install-mihomo` 下载的版本 |
 | `EMOS_UNLOCK_FILE` | config/unlock.json | 解锁结果缓存位置 |
+| `MIHOMO_SHA256` | （空） | 手动钉死 `install-mihomo` 下载包的 sha256；不设则取 Release API 的官方 digest |
+| `EMOS_DISNEY_BEARER` / `EMOS_YOUTUBE_COOKIE` | 公开脚本默认值 | 解锁探针使用的公开浏览器常量，可覆盖 |
 
 后台“设置”页可改门槛、有效期、命名规则、探针缓存，写 `settings.json` 立即生效。优先级：环境变量 > `settings.json` > 默认值。
 
@@ -151,6 +155,8 @@ UNLOCK_ENABLED=1
 - EMOS 故障时的 `stale` 宽限有硬上限（`CARROT_GRACE_MS`，默认 24 小时），超时强制吊销，不会无限续期。
 - 会话和分享落盘到 `config/state.json`（0600，git 忽略，随备份走），重启/更新后订阅照常用；文件里有活的 EMOS token，别提交、别外发。备份包以 `umask 077` 生成、权限 0600；卸载时备份失败会中止删除。
 - Cookie 都是 HttpOnly + SameSite=Lax，https 下自动加 Secure；响应带 nosniff / no-referrer / DENY 安全头。
+- 解锁检测：mihomo 的原始报错（可能回显节点密码）、`lastError`（可能含安装路径）和完整出口 IP **只给管理员**；普通登录用户看到脱敏结果（凭证值 → `[redacted]`、绝对路径 → `[path]`、IP 打码），已删除节点的历史解锁结果不再返回。
+- 解锁探针的重定向隧道在结束时全部销毁；`/api/unlock/toggle` 只接受 JSON 对象；安装包按官方 sha256 校验。
 
 ## 反向代理与真实客户端 IP
 
@@ -230,12 +236,13 @@ curl -s -H 'X-Admin-Token: 你的口令' https://sub.example.com/api/admin/ip-ch
 ## 测试
 
 ```bash
-node test/check-pages.js   # 启动真服务跑回归（76 项）：实发页面脚本校验、订阅结构、限流、吊销流程、重启落盘等
-node test/check-fixes.js   # 安全回归（92 项）：身份绑定、吊销不可复活、门禁硬上限、XFP 白名单、413、探针标签、% 解析、事件委托、反代 IP、订阅不断链（v1.5.13）、会话过期不删分享 + 重登刷新过期分享（v1.5.14）、解锁链接解析/配置生成/接口鉴权/CONNECT 隧道（v1.5.15）、开关与立即检测（v1.5.16）、mihomo -f 参数防退化（v1.5.17）、解锁控制仅管理员可调（v1.5.18）、解锁检测进度与 -t 超时（v1.5.19）、探针永不卡死（v1.5.20）、解锁异常显示原因（v1.5.21）、解锁出口 IP（v1.5.22）、mihomo 启动重试（v1.5.23）、出口 IP 打码与按节点取 IP（v1.5.24）、每节点独立 mihomo（v1.5.25）、服务器直连 IP 基线（v1.5.26）、HTTPS 请求经 CONNECT 隧道（v1.5.27）、IPQuality 风格解锁检测（v1.5.28）
+node test/check-pages.js   # 启动真服务跑回归（76 项，含反代 IP / 解锁 / 首屏）：实发页面脚本校验、订阅结构、限流、吊销流程、重启落盘等
+node test/check-fixes.js   # 安全回归（105 项）：身份绑定、吊销不可复活、门禁硬上限、XFP 白名单、413、探针标签、% 解析、事件委托、反代 IP、订阅不断链（v1.5.13）、会话过期不删分享 + 重登刷新过期分享（v1.5.14）、解锁链接解析/配置生成/接口鉴权/CONNECT 隧道（v1.5.15）、开关与立即检测（v1.5.16）、mihomo -f 参数防退化（v1.5.17）、解锁控制仅管理员可调（v1.5.18）、解锁检测进度与 -t 超时（v1.5.19）、探针永不卡死（v1.5.20）、解锁异常显示原因（v1.5.21）、解锁出口 IP（v1.5.22）、mihomo 启动重试（v1.5.23）、出口 IP 打码与按节点取 IP（v1.5.24）、每节点独立 mihomo（v1.5.25）、服务器直连 IP 基线（v1.5.26）、HTTPS 请求经 CONNECT 隧道（v1.5.27）、IPQuality 风格解锁检测（v1.5.28）、加固（v1.5.29）
 ```
 
 ## 版本历史
 
+- **v1.5.29**：加固版 — 解锁报错对普通用户脱敏（凭证值 → `[redacted]`、绝对路径 → `[path]`，完整 IP 与安装路径只给管理员；已删除节点的历史解锁结果不再返回）；重定向探针的隧道全部销毁（修 fd 泄漏）；探针超时真正传到 provider（修 `probe` 误调自身导致无限递归、全部解锁检测崩溃，补行为回归断言）；`__proto__` 节点键不再污染结果 map；`::ffff:` 映射 IP 打码；Disney bearer / YouTube cookie 可用环境变量覆盖；`/api/unlock/toggle` 只接受 JSON 对象；`install-mihomo` 按 GitHub Release 官方 sha256 校验下载包，Windows 明确拒绝自动安装。
 - **v1.5.28**：IPQuality 风格解锁检测版 — 探测项换成 TikTok / Disney+ / Netflix / Youtube / AmazonPV / Reddit / ChatGPT（参考 xykt/IPQuality 的 ip.sh），移除 Gemini / Claude / 巴哈姆特；节点展开改为 3 行 × 7 列表格（服务商 / 状态 / 地区）。失败原因在状态格内小字显示；AmazonPV 按地区优先判定、Reddit 只认 200、ChatGPT 加 favicon 二次确认。DNS「原生 / DNS」判定已移除（只反映服务器自己的解析器，各节点相同，无区分意义）。
 - **v1.5.27**：出口 IP 走代理修复版 — 修复所有节点出口 IP 都等于服务器直连 IP 的根因：probeRequest 用 https.request({createConnection, agent:false}) 发起 HTTPS 请求，该写法在部分 Node 版本上会忽略隧道、另开直连 socket（CONNECT 建了但请求没走代理）。改为 CONNECT 后显式 tls.connect({socket: tunnel})， inner HTTP 用专用 Agent 绑定该 wire socket；补回归断言「HTTPS 请求必须经 CONNECT 隧道」。
 - **v1.5.26**：直连 IP 诊断版 — v1.5.25 每节点独立 mihomo 后，Simon 实测出口 IP 还是全相同，说明问题不在 select 切组。每轮检测前先直连（不走任何代理）取一次服务器自己的出口 IP 存为基线，节点出口 IP 与它相等就判定为「走了服务器直连」，控制台该节点 IP 后面直接标「与服务器直连 IP 相同，可能未走节点」；后台 /admin 额外显示每个节点的完整出口 IP 和服务器直连 IP，方便逐个比对（控制台仍只显示打码 IP）

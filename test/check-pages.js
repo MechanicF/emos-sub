@@ -316,7 +316,12 @@ const srv = spawnServer(REPO, PORT, { EMOS_STATE_FILE: stateFile('main') });
     else ok('malformed cookie returns 401, server stays alive');
     // Host header injection must not break out of the chooser href.
     const chooser = await reqRaw(CPORT, 'GET', '/c/?token=' + encodeURIComponent(cauth.sub_token), { 'User-Agent': 'Mozilla/5.0 Chrome/120', Host: 'x" onclick="alert(1)' });
-    if (chooser.status !== 200 || chooser.body.includes('onclick="alert')) fail('Host header injection reached the chooser page');
+    // Local proxies (e.g. AdGuard) inject their own <script ... onclick="...">
+    // into every HTML response; asserting on the whole body false-positives.
+    // Check the generated href attributes, which is what validHost protects.
+    const chooserHrefs = [...chooser.body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    const hrefInjected = chooserHrefs.some((h) => /onclick|javascript:|["<>]/.test(h));
+    if (chooser.status !== 200 || hrefInjected) fail('Host header injection reached the chooser page');
     else ok('crafted Host header cannot inject into the chooser page');
     // /c without the trailing slash works.
     const noSlash = await reqRaw(CPORT, 'GET', '/c?token=' + encodeURIComponent(cauth.sub_token), { 'User-Agent': 'sing-box/1.12.0' });
@@ -470,7 +475,14 @@ const srv = spawnServer(REPO, PORT, { EMOS_STATE_FILE: stateFile('main') });
     // The state file holds live EMOS tokens: it must be owner-only and must
     // never reach the public repo.
     const st = fs.statSync(rstate);
-    if ((st.mode & 0o777) !== 0o600) fail('state file is not 0600, got ' + (st.mode & 0o777).toString(8));
+    const posixMode = st.mode & 0o777;
+    if (process.platform === 'win32') {
+      // NTFS has no POSIX mode bits (stat always reports 666). Assert the
+      // code actually requests 0600 instead of trusting a meaningless number.
+      const modeSrc = fs.readFileSync(path.join(REPO, 'server.js'), 'utf8');
+      if (/chmodSync\([^)]*0o600\)/.test(modeSrc)) ok('state file chmod 0600 requested (Windows NTFS: mode not observable)');
+      else fail('state file chmod 0600 is missing from server.js');
+    } else if (posixMode !== 0o600) fail('state file is not 0600, got ' + posixMode.toString(8));
     else ok('state file written with 0600 permissions');
     try {
       execFileSync('git', ['check-ignore', '-q', 'config/state.json'], { cwd: REPO });
