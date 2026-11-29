@@ -1,4 +1,4 @@
-// EMOS-gated sing-box gateway v1.5.30 — zero dependencies.
+// EMOS-gated sing-box gateway v1.5.31 — zero dependencies.
 // Node >= 18 (uses global fetch). Run: node server.js  (PORT env, default 3000)
 // Scope: EMOS login -> carrot > 500 -> console (nodes + per-user sub links)
 // + NODE TOTAL traffic only, from https://1e.lol/api/nodes. NO per-user traffic.
@@ -28,7 +28,7 @@ const net = require('net');
 const unlockLib = require('./unlock');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const VERSION = '1.5.30';
+const VERSION = '1.5.31';
 const CONFIG_PATH = path.join(__dirname, 'config', 'nodes.json');
 const CLASH_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'clash.yaml');
 const SINGBOX_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'singbox.json');
@@ -2165,38 +2165,41 @@ async function handleAdminApi(req, res) {
 // Shared UI tokens for console, admin and chooser pages.
 const UI_CSS = `:root{
  --bg:#0b0d14;--surface:#11141c;--raised:#1a1e28;
- --text:#eef0f5;--text-2:#a3a9b8;--muted:#7a8296;
+ --text:#eef0f5;--text-2:#a3a9b8;--muted:#858ea3;
  --line:rgba(238,240,245,.09);--line-2:rgba(238,240,245,.16);
- --accent:#5ad1c4;--btn-ink:#0b0d14;
+ --accent:#5ad1c4;--accent-soft:rgba(90,209,196,.12);--btn-ink:#0b0d14;
  --positive:#4cc38a;--negative:#e5484d;--warning:#d9a441;
+ --glow:radial-gradient(760px 380px at 50% -8%,rgba(90,209,196,.11),transparent 65%);
  --ease:cubic-bezier(.22,1,.36,1);
  --sans:"IBM Plex Sans",Inter,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
  --mono:ui-monospace,"SFMono-Regular","JetBrains Mono",Consolas,"Liberation Mono",monospace
 }
 [data-theme="light"]{
  --bg:#f5f7fa;--surface:#ffffff;--raised:#eceff4;
- --text:#111827;--text-2:#4b5565;--muted:#6b7487;
+ --text:#111827;--text-2:#4b5565;--muted:#5f6879;
  --line:rgba(17,24,39,.10);--line-2:rgba(17,24,39,.18);
- --accent:#0f766e;--btn-ink:#ffffff;
- --positive:#16a34a;--negative:#dc2626;--warning:#b45309
+ --accent:#0f766e;--accent-soft:rgba(15,118,110,.10);--btn-ink:#ffffff;
+ --positive:#15803d;--negative:#dc2626;--warning:#b45309;
+ --glow:none
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
-body{min-height:100vh;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+body{min-height:100vh;background:var(--glow),var(--bg);color:var(--text);font-family:var(--sans);font-size:.875rem;line-height:1.55;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
 body.narrow{min-height:100vh;display:flex;align-items:center}
 .wrap{max-width:1440px;margin:0 auto;padding:24px 32px 64px}
 body.narrow .wrap{max-width:880px;width:100%;padding-block:24px}
-.topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 24px;padding:0 0 16px;border-bottom:1px solid var(--line)}
-.brand-mark{width:32px;height:32px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--accent)}
-.brand-mark svg{width:18px;height:18px}
-.topbar h1{font-size:20px;font-weight:500;letter-spacing:0;line-height:1.2;margin:0}
-.subtitle{font-size:13px;color:var(--muted);margin:2px 0 0}
-.ver{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:auto}
+.topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 28px;padding:0 0 20px;border-bottom:1px solid var(--line)}
+.brand-mark{width:40px;height:40px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:10px;background:var(--accent-soft);color:var(--accent)}
+.brand-mark svg{width:20px;height:20px}
+.topbar h1{font-size:24px;font-weight:600;letter-spacing:-.01em;line-height:1.2;margin:0}
+.subtitle{font-size:13px;color:var(--muted);margin:3px 0 0}
+.ver{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:auto;border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:var(--surface)}
 h1,h2,h3{font-weight:500}
 .th{font-family:var(--mono);color:var(--text)}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;margin:0 0 24px}
-.card h2{font-size:14px;color:var(--text-2);letter-spacing:0;text-transform:none;margin:0 0 16px}
-.card h2 .count{color:var(--muted);font-family:var(--mono);font-size:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px;margin:0 0 24px}
+.card.hero{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent),0 12px 32px rgba(0,0,0,.18)}
+.card h2{font-size:15px;font-weight:600;color:var(--text);letter-spacing:0;text-transform:none;margin:0 0 16px}
+.card h2 .count{color:var(--muted);font-family:var(--mono);font-size:12px;font-weight:400}
 .muted{color:var(--muted);font-size:13px}
 .bad{color:var(--negative)}.ok{color:var(--positive)}.warn{color:var(--warning)}
 .unlock-controls{display:flex;gap:8px;flex-wrap:wrap}
@@ -2218,8 +2221,8 @@ h1,h2,h3{font-weight:500}
 .utag small{font-size:10px;opacity:.8}
 .unlock-row td{background:var(--raised);padding:12px 16px}
 .unlock-empty{font-size:12px;color:var(--muted)}
-.expand-btn{background:none;border:0;color:var(--accent);cursor:pointer;font-size:12px;padding:2px 6px;font-family:var(--mono)}
-.expand-btn:hover{background:none;color:var(--accent);text-decoration:underline}
+.expand-btn{background:var(--raised);border:1px solid var(--line);color:var(--accent);cursor:pointer;font-size:12px;font-weight:500;padding:6px 12px;border-radius:6px;font-family:var(--mono)}
+.expand-btn:hover{background:var(--accent-soft);border-color:var(--accent);text-decoration:none}
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 .hidden{display:none!important}
@@ -2241,12 +2244,12 @@ input:focus,textarea:focus{border-color:var(--accent)}
 textarea{resize:vertical}
 code{font-family:var(--mono);font-size:13px;background:var(--raised);padding:2px 6px;border-radius:4px;word-break:break-all}
 pre{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:16px;overflow:auto;font-family:var(--mono);font-size:13px;line-height:1.5;margin:16px 0}
-.stats{display:flex;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin:0 0 24px;overflow:hidden}
-.stat{flex:1 1 0;min-width:180px;padding:20px 24px;border-right:1px solid var(--line)}
-.stat:last-child{border-right:0}
-.stat .k{font-size:12px;color:var(--muted)}
-.stat .v{font-family:var(--mono);font-size:30px;font-weight:500;line-height:1.1;margin:8px 0 0;font-variant-numeric:tabular-nums}
-.stat .s{font-size:12px;color:var(--muted);margin:4px 0 0}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:0 0 24px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px 24px;position:relative;overflow:hidden}
+.stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+.stat .k{font-size:12px;color:var(--muted);letter-spacing:.06em}
+.stat .v{font-family:var(--mono);font-size:34px;font-weight:600;line-height:1.1;margin:10px 0 0;font-variant-numeric:tabular-nums}
+.stat .s{font-size:12px;color:var(--muted);margin:6px 0 0}
 .table-scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:14px}
 thead th{position:static;background:transparent;font-size:12px;font-weight:400;color:var(--muted);text-align:left;padding:12px 16px;border-bottom:1px solid var(--line);text-transform:none;letter-spacing:0}
@@ -2260,16 +2263,20 @@ td button.danger:hover{background:var(--raised);color:var(--negative)}
 td button[data-act="up"],td button[data-act="down"]{padding:8px;min-width:32px}
 td button svg{width:16px;height:16px;display:block;margin:0 auto}
 td button:last-child{margin-right:0}
-.pill{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:400;color:var(--text-2);background:none;border:0;border-radius:0;padding:0;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--text-2);background:var(--raised);border:1px solid var(--line);border-radius:999px;padding:4px 10px;white-space:nowrap}
 .tag{font-family:var(--mono);font-size:12px;color:var(--muted)}
 .pill::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);flex:none}
+.pill.ok{color:var(--positive);background:color-mix(in srgb,var(--positive) 12%,transparent);border-color:color-mix(in srgb,var(--positive) 35%,transparent)}
 .pill.ok::before{background:var(--positive)}
+.pill.bad{color:var(--negative);background:color-mix(in srgb,var(--negative) 12%,transparent);border-color:color-mix(in srgb,var(--negative) 35%,transparent)}
 .pill.bad::before{background:var(--negative)}
+.pill.warn{color:var(--warning);background:color-mix(in srgb,var(--warning) 12%,transparent);border-color:color-mix(in srgb,var(--warning) 35%,transparent)}
 .pill.warn::before{background:var(--warning)}
+.pill.accent{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
 .pill.accent::before{background:var(--accent)}
-.bar{height:4px;width:60%;margin:8px 0 0 auto;background:var(--raised);border-radius:2px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
-.sub-row{display:flex;align-items:center;gap:12px;background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:12px 0}
+.bar{height:6px;width:100%;margin:10px 0 0;background:var(--raised);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.sub-row{display:flex;align-items:center;gap:12px;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));border-radius:10px;padding:14px 16px;margin:12px 0}
 .sub-row::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
 .sub-row .lbl{flex:none;font-size:12px;color:var(--muted);width:auto}
 .sub-row code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;padding:0;font-size:13px;color:var(--text)}
@@ -2313,9 +2320,10 @@ td button:last-child{margin-right:0}
 @media (max-width:640px){
  .wrap{padding:16px 16px 48px}
  .card{padding:16px}
+ .stats{grid-template-columns:1fr;gap:12px}
  .stat{padding:16px}
- .stat .v{font-size:22px}
- .topbar h1{font-size:18px}
+ .stat .v{font-size:26px}
+ .topbar h1{font-size:20px}
  .form-grid{grid-template-columns:1fr}
  .row{flex-direction:column;gap:0}
  .node-table{overflow:visible;margin:0;padding:0}
@@ -2400,7 +2408,7 @@ applyTheme(document.documentElement.getAttribute("data-theme")||"dark");
 var nodes=[],editingKey=null,adminSession=null;
 document.getElementById('btnIpCheck').onclick=async function(){var r=await api('GET','/api/admin/ip-check'),o=document.getElementById('ipCheckOut');o.classList.remove('hidden');o.textContent=JSON.stringify(r.json,null,2);};
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
-function fmtTime(t){return t?new Date(t).toLocaleString():'—'}
+function fmtTime(t){return t?new Date(t).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—'}
 async function api(method,path,body){
   var o={method:method,credentials:'include',headers:{'Content-Type':'application/json'}};
   if(adminSession)o.headers['X-Admin-Token']=adminSession;
@@ -2516,7 +2524,7 @@ async function loadUnlockAdmin(){
     else if(j.running){n.textContent=unlockProgressText(j)||'解锁检测进行中… 完成后自动刷新。';}
     else if(!j.enabled){n.textContent='解锁检测已关闭：24H 定时和立即检测都不再运行。';}
     else{
-      var base='解锁检测已开启，每 24 小时后台更新，上次 '+(j.updatedAt?new Date(j.updatedAt).toLocaleString():'尚未完成')+(j.lastError?'（最近错误：'+j.lastError+'）':'');
+      var base='解锁检测已开启，每 24 小时后台更新，上次 '+(j.updatedAt?new Date(j.updatedAt).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'尚未完成')+(j.lastError?'（最近错误：'+j.lastError+'）':'');
       var pt=unlockProgressText(j);
       n.textContent=(pt&&j.progress&&(j.progress.phase==='finished'||j.progress.phase==='failed'))?base+'；'+pt:base;
     }
@@ -2659,7 +2667,7 @@ const HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><met
 <div class="card" id="loginCard"><h2>登录</h2>
 <p class="muted">用 EMOS 账号登录，核验萝卜后进入控制台</p>
 <p><a href="/auth/emos"><button type="button" class="big">用 EMOS 账号登录</button></a></p>
-<p id="loginMsg" class="msg"></p></div>
+<p id="loginMsg" class="msg" role="alert"></p></div>
 
 <div class="card warn-card hidden" id="gatedCard"><h2>未达标</h2><div id="gatedMsg"></div><p class="muted">萝卜 &gt; <span class="th">500</span> 才能看到节点和订阅链接。去 EMOS 签到 / 赚萝卜后再来。</p></div>
 
@@ -2670,13 +2678,13 @@ const HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><met
 <div class="stat"><div class="k">订阅访问</div><div class="v" id="statAccess">—</div><div class="s">本条链接</div></div>
 </div>
 <div class="card"><h2>节点 · 总流量</h2><div class="table-scroll node-table"><table><thead><tr><th>节点</th><th>到期</th><th>状态</th><th>今日</th><th>本月已用 / 限额</th><th>解锁</th></tr></thead><tbody id="nodeRows"><tr><td colspan="6" class="muted">正在载入节点…</td></tr></tbody></table></div><p class="muted" id="unlockNote" style="margin-top:12px"></p></div>
-<div class="card"><h2>订阅链接</h2><p>账号：<code id="who"></code> · 萝卜：<b id="carrotOut"></b>（门槛 &gt; <span class="th">500</span>）</p>
+<div class="card hero"><h2>订阅链接</h2><p>账号：<code id="who"></code> · 萝卜：<b id="carrotOut"></b>（门槛 &gt; <span class="th">500</span>）</p>
 <p class="muted">订阅链接（每人专属，粘贴到客户端即可）：</p>
 <div class="sub-row"><span class="lbl">订阅地址</span><code id="subAuto"></code><button type="button" id="btnCopyAuto">复制</button></div>
 <p class="muted">一条链接全客户端通用，服务端按客户端自动识别格式（FlClash / Clash Verge 返回 Clash，sing-box / Hiddify / Karing 返回 JSON，Surge 返回 Surge 配置，Shadowrocket、Loon 等返回通用链接列表）。</p>
 <p class="muted" id="shareInfo"></p>
 <div class="actions"><button type="button" class="ghost" id="btnRotate">轮换链接</button> <button type="button" class="danger" id="btnDisable">停用链接</button> <button type="button" class="link-btn" id="btnLogout">退出登录</button></div>
-<p class="muted" id="copyMsg"></p></div>
+<p class="muted" id="copyMsg" role="status"></p></div>
 </div>
 </div>
 <script>
@@ -2689,10 +2697,11 @@ function copyText(t,msg){var el=document.getElementById("copyMsg");var ok=functi
 function fmtExpiry(v){if(!v)return '—';var d=new Date(v);if(isNaN(d.getTime()))return esc(v);var s=String(v).length>=10?String(v).slice(0,10):d.toISOString().slice(0,10);var days=Math.ceil((d.getTime()-Date.now())/86400000);if(days<0)return s+' <span class="pill bad">已过期</span>';if(days<=14)return s+' <span class="pill bad">剩 '+days+' 天</span>';return s+' <span class="muted">剩 '+days+' 天</span>';}
 function fmt(n){if(n==null)return "-";var u=["B","KB","MB","GB","TB"],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(n>=100?0:1)+" "+u[i]}
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\"/g,"&quot;").replace(/\'/g,"&#39;")}
+function fmtDate(t){return t?new Date(t).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—'}
 function showMsg(t){document.getElementById("loginMsg").textContent=t}
 function setShareInfo(sh){
   if(!sh)return;
-  document.getElementById("shareInfo").textContent="订阅链接：创建于 "+new Date(sh.created_at).toLocaleString()+(sh.expires_at?"，到期 "+new Date(sh.expires_at).toLocaleString():"，永不过期")+"，已访问 "+(sh.access_count||0)+" 次"+(sh.last_access_at?"，上次访问 "+new Date(sh.last_access_at).toLocaleString():"");
+  document.getElementById("shareInfo").textContent="订阅链接：创建于 "+fmtDate(sh.created_at)+(sh.expires_at?"，到期 "+fmtDate(sh.expires_at):"，永不过期")+"，已访问 "+(sh.access_count||0)+" 次"+(sh.last_access_at?"，上次访问 "+fmtDate(sh.last_access_at):"");
   var sa=document.getElementById("statAccess");if(sa)sa.textContent=sh.access_count||0;
 }
 var gateThreshold=500;
@@ -2771,7 +2780,7 @@ async function loadUnlock(){
       else if(j.running){n.textContent=unlockProgressText(j)||"解锁检测进行中… 完成后节点表会自动刷新。";}
       else if(!j.enabled){n.textContent="解锁检测已关闭，每 24 小时不会再更新。";}
       else{
-        var base="解锁检测已开启，每 24 小时后台更新，上次 "+(j.updatedAt?new Date(j.updatedAt).toLocaleString():"尚未完成")+(j.lastError?"（最近错误："+j.lastError+"）":"");
+        var base="解锁检测已开启，每 24 小时后台更新，上次 "+(j.updatedAt?fmtDate(j.updatedAt):"尚未完成")+(j.lastError?"（最近错误："+j.lastError+"）":"");
         var pt=unlockProgressText(j);
         n.textContent=(pt&&j.progress&&(j.progress.phase==="finished"||j.progress.phase==="failed"))?base+"；"+pt:base;
       }
@@ -2792,7 +2801,7 @@ async function loadNodes(){
     var pill=n.online===true?'<span class="pill ok">在线</span>':n.online===false?'<span class="pill bad">离线</span>':'<span class="pill">未知 · 不在探针里</span>';
     var key=String(n.key);
     var isOpen=!!expanded[key];
-    html+="<tr><td data-label=\\"\\"><b>"+esc(n.name)+"</b></td><td data-label=\\"到期\\">"+fmtExpiry(n.expires_at)+"</td><td data-label=\\"状态\\">"+pill+"</td><td data-label=\\"今日\\">"+fmt(n.day_used)+"</td><td data-label=\\"本月已用 / 限额\\">"+fmt(n.month_used)+" / "+(n.traffic_limit?fmt(n.traffic_limit):"不限")+"<br><span class=\\"muted\\">已用 "+pct+" · 剩余 "+(n.remaining==null?"—":fmt(n.remaining))+"</span>"+bar+"</td><td><button type=\\"button\\" class=\\"expand-btn\\" data-act=\\"unlock\\" data-unlock-key=\\""+esc(key)+"\\">"+(isOpen?"收起":"解锁")+"</button></td></tr>";
+    html+="<tr><td data-label=\\"\\"><b>"+esc(n.name)+"</b></td><td data-label=\\"到期\\">"+fmtExpiry(n.expires_at)+"</td><td data-label=\\"状态\\">"+pill+"</td><td data-label=\\"今日\\">"+fmt(n.day_used)+"</td><td data-label=\\"本月已用 / 限额\\">"+fmt(n.month_used)+" / "+(n.traffic_limit?fmt(n.traffic_limit):"不限")+"<br><span class=\\"muted\\">已用 "+pct+" · 剩余 "+(n.remaining==null?"—":fmt(n.remaining))+"</span>"+bar+"</td><td><button type=\\"button\\" class=\\"expand-btn\\" data-act=\\"unlock\\" data-unlock-key=\\""+esc(key)+"\\">"+(isOpen?"收起":"查看")+"</button></td></tr>";
     html+="<tr class=\\"unlock-row "+(isOpen?"":"hidden")+"\\" id=\\"unlock-"+esc(key)+"\\"><td colspan=\\"6\\">"+unlockTagsHtml(key)+"</td></tr>";
   });
   document.getElementById("nodeRows").innerHTML=html||"<tr><td colspan=\\"6\\">暂无节点</td></tr>";

@@ -2,7 +2,7 @@
 
 EMOS 登录核验萝卜余额，**严格大于门槛（默认 500，可在后台改）**才能进控制台、领取每人专属的订阅链接。节点流量取自 1e.lol 探针的整机总流量，不做每人用量统计。
 
-当前版本：**v1.5.30**（2026-11-28，IPQuality 风格解锁检测版）
+当前版本：**v1.5.31**（2026-11-28，IPQuality 风格解锁检测版）
 
 零依赖 Node.js（Node ≥ 18），不用 `npm install`。`server.js` + `unlock.js`（解锁探测）+ `config/` + `manage.sh`。解锁检测需要额外的 mihomo 二进制（见下）。
 
@@ -245,6 +245,7 @@ node test/check-fixes.js   # 安全回归（113 项）：身份绑定、吊销�
 
 ## 版本历史
 
+- **v1.5.31**：控制台视觉重构 — 顶部渐变光晕、标题加粗放大、统计拆成三张独立卡片（左侧 accent 色条、数字 34px）、状态改成带底色的 pill（在线/过期一目了然）、流量条加粗满宽、订阅卡加 accent 边框与阴影、订阅地址行 accent 底色、展开按钮改成描边小按钮并改名「查看」；同时修评审 6 项：浅色 positive `#16a34a`→`#15803d`（3.30→5.02:1）、muted 加深（深色 `#858ea3`、浅色 `#5f6879`）、`loginMsg` 加 `role="alert"`、`copyMsg` 加 `role="status"`、日期统一 `zh-CN` 格式、body 字号改 rem。
 - **v1.5.30**：账号名版 — 登录时并行调 EMOS `GET /api/user/base` 取 `username`，写进会话与分享记录（随 state.json 落盘），控制台「账号」与后台分享表显示账号名，取不到回退 `user_id`；profile 的 `user_id` 与 `sign/check` 比对不一致则忽略，接口失败/超时不阻断登录，名字渲染前统一 HTML 转义。
 - **v1.5.29**：加固版 — 解锁报错对普通用户脱敏（凭证值 → `[redacted]`、绝对路径 → `[path]`，完整 IP 与安装路径只给管理员；已删除节点的历史解锁结果不再返回）；重定向探针的隧道全部销毁（修 fd 泄漏）；探针超时真正传到 provider（修 `probe` 误调自身导致无限递归、全部解锁检测崩溃，补行为回归断言）；`__proto__` 节点键不再污染结果 map；`::ffff:` 映射 IP 打码；Disney bearer / YouTube cookie 可用环境变量覆盖；`/api/unlock/toggle` 只接受 JSON 对象；`install-mihomo` 按 GitHub Release 官方 sha256 校验下载包，Windows 明确拒绝自动安装。
 - **v1.5.28**：IPQuality 风格解锁检测版 — 探测项换成 TikTok / Disney+ / Netflix / Youtube / AmazonPV / Reddit / ChatGPT（参考 xykt/IPQuality 的 ip.sh），移除 Gemini / Claude / 巴哈姆特；节点展开改为 3 行 × 7 列表格（服务商 / 状态 / 地区）。失败原因在状态格内小字显示；AmazonPV 按地区优先判定、Reddit 只认 200、ChatGPT 加 favicon 二次确认。DNS「原生 / DNS」判定已移除（只反映服务器自己的解析器，各节点相同，无区分意义）。
