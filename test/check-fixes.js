@@ -747,7 +747,7 @@ if (process.argv.includes('-t')) { setInterval(() => {}, 1000); } else { process
     !!namedShare && namedShare.username === 'emos-name-NAME-OK', JSON.stringify(namedShare || {}).slice(0, 140));
   const namedPaint = await req(port, 'GET', '/', { 'X-Session': named.session });
   check('server-rendered first paint shows the account name',
-    namedPaint.body.includes('<code id="who">emos-name-NAME-OK</code>'));
+    namedPaint.body.includes('<dd id="who" class="side-acct">emos-name-NAME-OK</dd>'));
   check('console resume reads username before user_id',
     /j\.username\|\|j\.user_id/.test(serverSrc));
   profileMode = 'fail';

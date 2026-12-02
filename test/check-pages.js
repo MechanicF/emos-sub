@@ -177,13 +177,13 @@ const srv = spawnServer(REPO, PORT, { EMOS_STATE_FILE: stateFile('main') });
                !authedPage.includes('bootAuthed=true')) {
       fail('authenticated console should be rendered server-side without a login flash');
     } else ok('server renders the dashboard for an authenticated reload (no login flash)');
-    const whoLabel = (/<code id="who">([^<]*)<\/code>/.exec(authedPage) || [])[1];
+    const whoLabel = (/<dd id="who" class="side-acct">([^<]*)<\/dd>/.exec(authedPage) || [])[1];
     if (whoLabel !== String(auth.username || auth.user_id)) fail('first paint should show the remembered account name, got ' + whoLabel);
     else ok('first paint shows the remembered account name');
     if (authedRaw.headers['cache-control'] !== 'no-store') fail('session page must not be cached');
     else ok('session-specific console is not cached (no-store)');
     // Layout: nodes card above subscription card, with an expiry column.
-    if (!consoleHtml.includes('<th>到期</th>') || consoleHtml.indexOf('节点 · 总流量') > consoleHtml.indexOf('订阅链接（每人专属')) {
+    if (!consoleHtml.includes('<th>到期</th>') || consoleHtml.indexOf('节点 · 总流量') < consoleHtml.indexOf('此链接仅你使用')) {
       fail('console layout: nodes must be above subscription and have an expiry column');
     } else ok('console layout: nodes above subscription, expiry column present');
     // No monitoring columns in the console table (no CPU/uptime/realtime).

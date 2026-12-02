@@ -1,4 +1,4 @@
-// EMOS-gated sing-box gateway v1.5.31 — zero dependencies.
+// EMOS-gated sing-box gateway v1.5.32 — zero dependencies.
 // Node >= 18 (uses global fetch). Run: node server.js  (PORT env, default 3000)
 // Scope: EMOS login -> carrot > 500 -> console (nodes + per-user sub links)
 // + NODE TOTAL traffic only, from https://1e.lol/api/nodes. NO per-user traffic.
@@ -28,7 +28,7 @@ const net = require('net');
 const unlockLib = require('./unlock');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const VERSION = '1.5.31';
+const VERSION = '1.5.32';
 const CONFIG_PATH = path.join(__dirname, 'config', 'nodes.json');
 const CLASH_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'clash.yaml');
 const SINGBOX_TEMPLATE_PATH = path.join(__dirname, 'config', 'templates', 'singbox.json');
@@ -2164,74 +2164,70 @@ async function handleAdminApi(req, res) {
 // --- admin page (single page, plain HTML/JS, no build step) ---------------
 // Shared UI tokens for console, admin and chooser pages.
 const UI_CSS = `:root{
- --bg:#0b0d14;--surface:#11141c;--raised:#1a1e28;
- --text:#eef0f5;--text-2:#a3a9b8;--muted:#858ea3;
- --line:rgba(238,240,245,.09);--line-2:rgba(238,240,245,.16);
- --accent:#5ad1c4;--accent-soft:rgba(90,209,196,.12);--btn-ink:#0b0d14;
- --positive:#4cc38a;--negative:#e5484d;--warning:#d9a441;
- --glow:radial-gradient(760px 380px at 50% -8%,rgba(90,209,196,.11),transparent 65%);
+ --bg:#0c0e13;--surface:#13161e;--raised:#1b1f29;
+ --text:#eceef2;--text-2:#9ca3b2;--muted:#858ea3;
+ --line:rgba(236,238,242,.08);--line-2:rgba(236,238,242,.15);
+ --accent:#3ec9b6;--accent-ink:#052e2a;--accent-soft:rgba(62,201,182,.10);
+ --positive:#48bd86;--negative:#e05257;--warning:#d2a047;
  --ease:cubic-bezier(.22,1,.36,1);
  --sans:"IBM Plex Sans",Inter,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
  --mono:ui-monospace,"SFMono-Regular","JetBrains Mono",Consolas,"Liberation Mono",monospace
 }
 [data-theme="light"]{
- --bg:#f5f7fa;--surface:#ffffff;--raised:#eceff4;
- --text:#111827;--text-2:#4b5565;--muted:#5f6879;
- --line:rgba(17,24,39,.10);--line-2:rgba(17,24,39,.18);
- --accent:#0f766e;--accent-soft:rgba(15,118,110,.10);--btn-ink:#ffffff;
- --positive:#15803d;--negative:#dc2626;--warning:#b45309;
- --glow:none
+ --bg:#f6f7f9;--surface:#fff;--raised:#f0f2f5;
+ --text:#141922;--text-2:#475065;--muted:#626b7e;
+ --line:rgba(20,25,34,.09);--line-2:rgba(20,25,34,.17);
+ --accent:#0d7a70;--accent-ink:#fff;--accent-soft:rgba(13,122,112,.08);
+ --positive:#15803d;--negative:#c62f36;--warning:#a86a12;
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
-body{min-height:100vh;background:var(--glow),var(--bg);color:var(--text);font-family:var(--sans);font-size:.875rem;line-height:1.55;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+body{min-height:100vh;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:.875rem;line-height:1.6;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
 body.narrow{min-height:100vh;display:flex;align-items:center}
-.wrap{max-width:1440px;margin:0 auto;padding:24px 32px 64px}
-body.narrow .wrap{max-width:880px;width:100%;padding-block:24px}
-.topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 28px;padding:0 0 20px;border-bottom:1px solid var(--line)}
-.brand-mark{width:40px;height:40px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:10px;background:var(--accent-soft);color:var(--accent)}
+.wrap{max-width:1360px;margin:0 auto;padding:32px 32px 72px}
+body.narrow .wrap{max-width:880px;width:100%;padding-block:32px}
+.topbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 40px;padding:0 0 20px;border-bottom:1px solid var(--line)}
+.brand-mark{width:40px;height:40px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);color:var(--accent)}
 .brand-mark svg{width:20px;height:20px}
-.topbar h1{font-size:24px;font-weight:600;letter-spacing:-.01em;line-height:1.2;margin:0}
-.subtitle{font-size:13px;color:var(--muted);margin:3px 0 0}
-.ver{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:auto;border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:var(--surface)}
+.topbar h1{font-size:22px;font-weight:500;letter-spacing:0;line-height:1.25;margin:0}
+.subtitle{font-size:13px;color:var(--muted);margin:2px 0 0}
+.ver{font-family:var(--mono);font-size:11px;color:var(--muted);margin-left:auto;border:1px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--surface)}
 h1,h2,h3{font-weight:500}
 .th{font-family:var(--mono);color:var(--text)}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px;margin:0 0 24px}
-.card.hero{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent),0 12px 32px rgba(0,0,0,.18)}
-.card h2{font-size:15px;font-weight:600;color:var(--text);letter-spacing:0;text-transform:none;margin:0 0 16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px;margin:0 0 20px}
+.card.hero{border-color:var(--line-2);padding:0;overflow:hidden}
+.card h2{font-size:14px;font-weight:500;color:var(--text);letter-spacing:0;text-transform:none;margin:0 0 16px}
 .card h2 .count{color:var(--muted);font-family:var(--mono);font-size:12px;font-weight:400}
 .muted{color:var(--muted);font-size:13px}
 .bad{color:var(--negative)}.ok{color:var(--positive)}.warn{color:var(--warning)}
 .unlock-controls{display:flex;gap:8px;flex-wrap:wrap}
 .unlock-controls button{padding:8px 12px;font-size:12px}
-.unlock-table{display:grid;grid-template-columns:76px repeat(var(--cols),minmax(72px,1fr));gap:4px 8px;align-items:center;font-size:12px;font-family:var(--mono);max-width:100%;overflow-x:auto;padding-bottom:2px}
-.unlock-table .ut-label{color:var(--muted);white-space:nowrap;padding-right:6px}
-.unlock-table .ut-name{color:var(--text);font-weight:600;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.unlock-table{display:grid;grid-template-columns:64px repeat(var(--cols),minmax(72px,1fr));gap:4px 8px;align-items:center;font-size:12px;font-family:var(--mono);max-width:100%;overflow-x:auto;padding-bottom:2px}
+.unlock-table .ut-label{color:var(--muted);white-space:nowrap;padding-right:4px}
+.unlock-table .ut-name{color:var(--text);font-weight:500;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .unlock-table .ut-cell{text-align:center;color:var(--text-2);white-space:nowrap}
 .unlock-table .ut-cell.ok{color:var(--positive)}
 .unlock-table .ut-cell.bad{color:var(--negative)}
 .unlock-table .ut-cell.warn{color:var(--warning)}
 .unlock-tags{display:flex;flex-wrap:wrap;gap:6px}
-.utag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-family:var(--mono);padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--text-2);white-space:nowrap}
-.utag.available{color:var(--positive);border-color:var(--positive)}
-.utag.partial{color:var(--warning);border-color:var(--warning)}
-.utag.restricted,.utag.error{color:var(--negative);border-color:var(--negative)}
-.utag.unsupported,.utag.unknown,.utag.untested{opacity:.6}
-.utag b{font-weight:500}
-.utag small{font-size:10px;opacity:.8}
+.utag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-family:var(--mono);padding:3px 8px;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text-2);white-space:nowrap}
+.utag.available{color:var(--positive)}.utag.partial{color:var(--warning)}
+.utag.restricted,.utag.error{color:var(--negative)}
+.utag.unsupported,.utag.unknown,.utag.untested{opacity:.55}
+.utag b{font-weight:500}.utag small{font-size:10px;opacity:.75}
 .unlock-row td{background:var(--raised);padding:12px 16px}
 .unlock-empty{font-size:12px;color:var(--muted)}
-.expand-btn{background:var(--raised);border:1px solid var(--line);color:var(--accent);cursor:pointer;font-size:12px;font-weight:500;padding:6px 12px;border-radius:6px;font-family:var(--mono)}
-.expand-btn:hover{background:var(--accent-soft);border-color:var(--accent);text-decoration:none}
+.expand-btn{background:var(--raised);border:1px solid var(--line);color:var(--text-2);cursor:pointer;font-size:12px;padding:6px 12px;border-radius:8px;font-family:var(--mono)}
+.expand-btn:hover{background:var(--line-2);color:var(--text)}
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 .hidden{display:none!important}
-button{font:inherit;font-size:14px;font-weight:500;line-height:1.2;color:var(--btn-ink);background:var(--text);border:1px solid transparent;border-radius:8px;padding:12px 16px;margin:0;cursor:pointer;transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease)}
-button:hover{background:var(--text-2)}
+button{font:inherit;font-size:13px;font-weight:500;line-height:1.2;color:var(--text);background:var(--raised);border:1px solid var(--line-2);border-radius:8px;padding:10px 16px;margin:0;cursor:pointer;transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease)}
+button:hover{background:var(--line-2)}
 button:active{transform:scale(.98)}
 button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-button.ghost{background:var(--raised);border-color:var(--line);color:var(--text)}
-button.ghost:hover{background:var(--line-2);border-color:var(--line-2);color:var(--text)}
+button.ghost{background:transparent;border-color:var(--line);color:var(--text-2)}
+button.ghost:hover{background:var(--raised);color:var(--text)}
 .link-btn{background:none;border:0;color:var(--muted);padding:8px 4px}
 .link-btn:hover{background:none;color:var(--text);text-decoration:underline}
 button.danger{background:transparent;border-color:var(--negative);color:var(--negative)}
@@ -2239,53 +2235,46 @@ button.danger:hover{background:var(--raised);color:var(--negative)}
 button.big{padding:12px 20px}
 button:disabled{opacity:.5;cursor:wait}
 label{display:block;font-size:13px;color:var(--text-2);margin:0 0 8px}
-input,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:12px;font:inherit;font-size:14px;outline:none;transition:border-color .15s var(--ease)}
+input,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line-2);border-radius:8px;padding:11px 12px;font:inherit;font-size:14px;outline:none;transition:border-color .15s var(--ease)}
 input:focus,textarea:focus{border-color:var(--accent)}
 textarea{resize:vertical}
-code{font-family:var(--mono);font-size:13px;background:var(--raised);padding:2px 6px;border-radius:4px;word-break:break-all}
+code{font-family:var(--mono);font-size:12px;background:var(--raised);padding:2px 6px;border-radius:4px;word-break:break-all}
 pre{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:16px;overflow:auto;font-family:var(--mono);font-size:13px;line-height:1.5;margin:16px 0}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:0 0 24px}
-.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px 24px;position:relative;overflow:hidden}
-.stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
-.stat .k{font-size:12px;color:var(--muted);letter-spacing:.06em}
-.stat .v{font-family:var(--mono);font-size:34px;font-weight:600;line-height:1.1;margin:10px 0 0;font-variant-numeric:tabular-nums}
-.stat .s{font-size:12px;color:var(--muted);margin:6px 0 0}
+.stats{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px;margin:0 0 20px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px 24px}
+.stat .k{font-size:12px;color:var(--muted)}
+.stat .v{font-family:var(--mono);font-size:32px;font-weight:500;line-height:1.1;margin:8px 0 0}
+.stat .s{font-size:12px;color:var(--muted);margin:4px 0 0}
 .table-scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:14px}
-thead th{position:static;background:transparent;font-size:12px;font-weight:400;color:var(--muted);text-align:left;padding:12px 16px;border-bottom:1px solid var(--line);text-transform:none;letter-spacing:0}
+table{width:100%;border-collapse:collapse;font-size:13px}
+thead th{position:static;background:transparent;font-size:12px;font-weight:400;color:var(--muted);text-align:left;padding:10px 16px;border-bottom:1px solid var(--line);text-transform:none;letter-spacing:0}
 th,td{text-align:left;padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:middle}
 tbody tr:hover{background:var(--raised)}
 tbody tr:last-child td{border-bottom:0}
-td button{background:var(--raised);border:1px solid var(--line);color:var(--text);padding:8px 12px;font-size:12px;margin:0 4px 4px 0}
+td button{background:var(--raised);border:1px solid var(--line);color:var(--text);padding:8px 12px;font-size:12px;margin:0 4px 4px 0;border-radius:8px}
 td button:hover{background:var(--line-2);color:var(--text)}
 td button.danger{background:transparent;border-color:var(--negative);color:var(--negative)}
 td button.danger:hover{background:var(--raised);color:var(--negative)}
 td button[data-act="up"],td button[data-act="down"]{padding:8px;min-width:32px}
 td button svg{width:16px;height:16px;display:block;margin:0 auto}
 td button:last-child{margin-right:0}
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--text-2);background:var(--raised);border:1px solid var(--line);border-radius:999px;padding:4px 10px;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2);background:var(--raised);border:1px solid var(--line);border-radius:6px;padding:3px 8px;white-space:nowrap}
 .tag{font-family:var(--mono);font-size:12px;color:var(--muted)}
 .pill::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);flex:none}
-.pill.ok{color:var(--positive);background:color-mix(in srgb,var(--positive) 12%,transparent);border-color:color-mix(in srgb,var(--positive) 35%,transparent)}
-.pill.ok::before{background:var(--positive)}
-.pill.bad{color:var(--negative);background:color-mix(in srgb,var(--negative) 12%,transparent);border-color:color-mix(in srgb,var(--negative) 35%,transparent)}
-.pill.bad::before{background:var(--negative)}
-.pill.warn{color:var(--warning);background:color-mix(in srgb,var(--warning) 12%,transparent);border-color:color-mix(in srgb,var(--warning) 35%,transparent)}
-.pill.warn::before{background:var(--warning)}
-.pill.accent{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
-.pill.accent::before{background:var(--accent)}
-.bar{height:6px;width:100%;margin:10px 0 0;background:var(--raised);border-radius:3px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
-.sub-row{display:flex;align-items:center;gap:12px;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));border-radius:10px;padding:14px 16px;margin:12px 0}
-.sub-row::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+.pill.ok{color:var(--positive)}.pill.ok::before{background:var(--positive)}
+.pill.bad{color:var(--negative)}.pill.bad::before{background:var(--negative)}
+.pill.warn{color:var(--warning)}.pill.warn::before{background:var(--warning)}
+.pill.accent{color:var(--accent)}.pill.accent::before{background:var(--accent)}
+.bar{height:4px;width:100%;margin:10px 0 0;background:var(--raised);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
+.sub-row{display:flex;align-items:center;gap:12px;background:var(--bg);border:1px solid var(--line-2);border-radius:10px;padding:16px;margin:16px 0}
 .sub-row .lbl{flex:none;font-size:12px;color:var(--muted);width:auto}
 .sub-row code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;padding:0;font-size:13px;color:var(--text)}
 .sub-row code a{color:var(--text)}
 .sub-row button{flex:none;margin:0}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0}
 .msg{font-size:13px;color:var(--text-2);margin:12px 0 0;padding:0;background:none;border:0;min-height:0}
-.msg.err{color:var(--negative);background:none}
-.msg.ok{color:var(--positive);background:none}
+.msg.err{color:var(--negative)}.msg.ok{color:var(--positive)}
 .msg:empty{display:none}
 .warn-card{border-color:var(--line-2)}
 .big-num{font-family:var(--mono);font-size:28px;font-weight:500;line-height:1.1;margin:8px 0}
@@ -2317,25 +2306,72 @@ td button:last-child{margin-right:0}
 .node-table th:nth-child(4),.node-table td:nth-child(4),.node-table th:nth-child(5),.node-table td:nth-child(5){text-align:right;font-family:var(--mono)}
 .shares-table th:nth-child(5),.shares-table td:nth-child(5){text-align:right;font-family:var(--mono)}
 #formTitle{margin-top:24px}
+/* Console shell — device panel + main content */
+.console-grid{display:grid;grid-template-columns:248px minmax(0,1fr);gap:24px;align-items:start}
+.console-side{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px 20px;position:sticky;top:24px}
+.side-brand{display:flex;align-items:center;gap:12px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.side-brand-mark{width:36px;height:36px;flex:none;border:1px solid var(--line-2);border-radius:8px;background:var(--raised);color:var(--accent);display:flex;align-items:center;justify-content:center}
+.side-brand-mark svg{width:18px;height:18px}
+.side-brand-name{font-size:14px;font-weight:500;line-height:1.2}
+.side-brand-sub{font-size:11px;color:var(--muted);margin-top:3px}
+.side-status{display:flex;align-items:center;gap:8px;margin:20px 0;padding:10px 12px;background:var(--accent-soft);border:1px solid var(--line);border-radius:8px;font-size:12px;color:var(--text-2)}
+.side-dot{width:7px;height:7px;border-radius:50%;background:var(--positive);flex:none}
+.side-stats{margin:0}
+.side-stat{padding:12px 0;border-bottom:1px solid var(--line)}
+.side-stat:last-child{border-bottom:0}
+.side-stat dt{font-size:11px;color:var(--muted);margin:0 0 4px}
+.side-stat dd{margin:0;font-family:var(--mono)}
+.side-acct{font-size:13px;color:var(--text);word-break:break-all}
+.side-figure{font-size:20px;font-weight:500;color:var(--text);line-height:1.1}
+.side-meta{font-size:13px;color:var(--text-2)}
+.side-foot{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.side-foot-label{font-size:11px;color:var(--muted)}
+.side-foot-figure{font-family:var(--mono);font-size:13px;color:var(--accent)}
+.console-main{min-width:0}
+/* Access pass — the one moment of this product: a credential card */
+.pass-head{display:flex;align-items:flex-start;gap:16px;padding:24px 24px 20px;border-bottom:1px solid var(--line)}
+.pass-mark{width:44px;height:44px;flex:none;border:1px solid var(--line-2);border-radius:10px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center}
+.pass-mark svg{width:24px;height:24px}
+.pass-head h2{margin:0;font-size:16px;font-weight:500}
+.pass-head p{margin:4px 0 0;color:var(--muted);font-size:13px}
+.pass-state{margin-left:auto;display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;color:var(--positive);white-space:nowrap}
+.pass-state::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--positive)}
+.pass-body{padding:20px 24px 24px}
+.pass-meta{display:flex;gap:24px;flex-wrap:wrap;margin:0 0 20px}
+.pass-meta div{min-width:96px}
+.pass-meta dt{font-size:11px;color:var(--muted);margin:0 0 4px}
+.pass-meta dd{margin:0;font-family:var(--mono);font-size:14px;color:var(--text)}
+.pass-route{height:1px;background:var(--line-2);position:relative;margin:24px 0 20px}
+.pass-node{position:absolute;top:-4px;left:0;width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.pass-node.end{left:auto;right:0;background:var(--surface);border:1px solid var(--accent)}
+.pass-note{margin:16px 0 0;color:var(--muted);font-size:12px}
+@media (max-width:900px){
+ .console-grid{grid-template-columns:1fr;gap:16px}
+ .console-side{position:static;padding:16px 20px}
+ .side-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:0 16px}
+ .side-stat{padding:10px 0}
+}
 @media (max-width:640px){
- .wrap{padding:16px 16px 48px}
+ .wrap{padding:20px 16px 56px}
  .card{padding:16px}
- .stats{grid-template-columns:1fr;gap:12px}
- .stat{padding:16px}
+ .stats{grid-template-columns:1fr;gap:8px}
+ .stat{padding:16px 20px}
  .stat .v{font-size:26px}
- .topbar h1{font-size:20px}
+ .topbar h1{font-size:19px}
  .form-grid{grid-template-columns:1fr}
  .row{flex-direction:column;gap:0}
  .node-table{overflow:visible;margin:0;padding:0}
  .node-table thead{display:none}
  .node-table table,.node-table tbody,.node-table tr,.node-table td{display:block;width:100%}
- .node-table tr{border:1px solid var(--line);border-radius:8px;padding:4px 12px;margin:12px 0;background:var(--surface)}
+ .node-table tr{border:1px solid var(--line);border-radius:10px;padding:4px 12px;margin:12px 0;background:var(--surface)}
  .node-table td{border-bottom:1px solid var(--line);padding:10px 0;text-align:left}
  .node-table td:last-child{border-bottom:0}
  .node-table td[data-label]:not([data-label=""])::before{content:attr(data-label);display:block;font-size:11px;color:var(--muted);margin-bottom:4px}
  .sub-row{flex-wrap:wrap}
  .sub-row .lbl{width:100%}
  .sub-row code{white-space:normal}
+ .pass-head,.pass-body{padding:16px}
+ .pass-meta{gap:16px}
 }`;
 
 const ADMIN_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>后台管理 · EMOS 订阅网关</title><script>try{var t=localStorage.getItem("emos-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script><style>${UI_CSS}</style></head><body><div class="wrap">
@@ -2662,7 +2698,7 @@ initAdmin();
 
 // --- console HTML (single page, no dependencies) -------------------------
 const HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EMOS 订阅控制台</title><script>try{var t=localStorage.getItem("emos-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script><style>${UI_CSS}</style></head><body><div class="wrap">
-<div class="topbar"><div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h5l4 5h7"/><circle cx="4" cy="6" r="1.6"/><circle cx="20" cy="11" r="1.6"/><path d="M4 18h16"/></svg></div><div><h1>EMOS 订阅控制台</h1><p class="subtitle">核验 EMOS 萝卜余额，领取你的专属订阅链接</p></div><span class="ver">{{VERSION}}</span><button type="button" class="ghost" id="btnTheme">白天模式</button></div>
+<div class="topbar"><div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h5l4 5h7"/><circle cx="4" cy="6" r="1.6"/><circle cx="20" cy="11" r="1.6"/><path d="M4 18h16"/></svg></div><div><h1>EMOS 订阅控制台</h1><p class="subtitle">萝卜达标即可取用专属订阅链接</p></div><span class="ver">{{VERSION}}</span><button type="button" class="ghost" id="btnTheme">白天模式</button></div>
 
 <div class="card" id="loginCard"><h2>登录</h2>
 <p class="muted">用 EMOS 账号登录，核验萝卜后进入控制台</p>
@@ -2672,19 +2708,40 @@ const HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><met
 <div class="card warn-card hidden" id="gatedCard"><h2>未达标</h2><div id="gatedMsg"></div><p class="muted">萝卜 &gt; <span class="th">500</span> 才能看到节点和订阅链接。去 EMOS 签到 / 赚萝卜后再来。</p></div>
 
 <div class="hidden" id="dash">
-<div class="stats">
-<div class="stat"><div class="k">萝卜</div><div class="v" id="statCarrot">—</div><div class="s">门槛 &gt; <span class="th">500</span></div></div>
-<div class="stat"><div class="k">节点</div><div class="v" id="statNodes">—</div><div class="s">订阅内容</div></div>
-<div class="stat"><div class="k">订阅访问</div><div class="v" id="statAccess">—</div><div class="s">本条链接</div></div>
+<div class="console-grid">
+<aside class="console-side">
+<div class="side-brand">
+<div class="side-brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h5l4 5h7"/><circle cx="4" cy="6" r="1.6"/><circle cx="20" cy="11" r="1.6"/><path d="M4 18h16"/></svg></div>
+<div><div class="side-brand-name">网关状态</div><div class="side-brand-sub">EMOS · 订阅服务</div></div>
+</div>
+<div class="side-status"><span class="side-dot"></span>接入正常</div>
+<dl class="side-stats">
+<div class="side-stat"><dt>账号</dt><dd id="who" class="side-acct"></dd></div>
+<div class="side-stat"><dt>萝卜余额</dt><dd id="statCarrot" class="side-figure">—</dd></div>
+<div class="side-stat"><dt>准入门槛</dt><dd class="side-meta">&gt; 500</dd></div>
+<div class="side-stat"><dt>可用节点</dt><dd id="statNodes" class="side-figure">—</dd></div>
+<div class="side-stat"><dt>链接访问</dt><dd id="statAccess" class="side-figure">—</dd></div>
+</dl>
+<div class="side-foot"><span class="side-foot-label">凭证持有者</span><span id="carrotOut" class="side-foot-figure"></span></div>
+</aside>
+<div class="console-main">
+<div class="card hero pass-card">
+<div class="pass-head">
+<div class="pass-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h5l4 5h7"/><circle cx="4" cy="6" r="1.6"/><circle cx="20" cy="11" r="1.6"/><path d="M4 18h16"/></svg></div>
+<div><h2>订阅凭证</h2><p>此链接仅你使用，粘贴到客户端即可</p></div>
+<div class="pass-state">有效</div>
+</div>
+<div class="pass-body">
+<div class="sub-row"><span class="lbl">订阅地址</span><code id="subAuto"></code><button type="button" id="btnCopyAuto">复制</button></div>
+<div class="pass-route"><span class="pass-node"></span><span class="pass-node end"></span></div>
+<p class="pass-note" id="shareInfo"></p>
+<p class="pass-note">一条链接通用全部客户端：FlClash / Clash Verge 返回 Clash，sing-box / Hiddify / Karing 返回 JSON，Surge 返回 Surge 配置，Shadowrocket、Loon 返回通用链接列表。</p>
+<div class="actions"><button type="button" class="ghost" id="btnRotate">轮换链接</button> <button type="button" class="danger" id="btnDisable">停用链接</button> <button type="button" class="link-btn" id="btnLogout">退出登录</button></div>
+<p class="muted" id="copyMsg" role="status"></p>
+</div>
 </div>
 <div class="card"><h2>节点 · 总流量</h2><div class="table-scroll node-table"><table><thead><tr><th>节点</th><th>到期</th><th>状态</th><th>今日</th><th>本月已用 / 限额</th><th>解锁</th></tr></thead><tbody id="nodeRows"><tr><td colspan="6" class="muted">正在载入节点…</td></tr></tbody></table></div><p class="muted" id="unlockNote" style="margin-top:12px"></p></div>
-<div class="card hero"><h2>订阅链接</h2><p>账号：<code id="who"></code> · 萝卜：<b id="carrotOut"></b>（门槛 &gt; <span class="th">500</span>）</p>
-<p class="muted">订阅链接（每人专属，粘贴到客户端即可）：</p>
-<div class="sub-row"><span class="lbl">订阅地址</span><code id="subAuto"></code><button type="button" id="btnCopyAuto">复制</button></div>
-<p class="muted">一条链接全客户端通用，服务端按客户端自动识别格式（FlClash / Clash Verge 返回 Clash，sing-box / Hiddify / Karing 返回 JSON，Surge 返回 Surge 配置，Shadowrocket、Loon 等返回通用链接列表）。</p>
-<p class="muted" id="shareInfo"></p>
-<div class="actions"><button type="button" class="ghost" id="btnRotate">轮换链接</button> <button type="button" class="danger" id="btnDisable">停用链接</button> <button type="button" class="link-btn" id="btnLogout">退出登录</button></div>
-<p class="muted" id="copyMsg" role="status"></p></div>
+</div>
 </div>
 </div>
 <script>
@@ -2860,9 +2917,9 @@ function renderConsoleHtml(req) {
   return HTML_RENDERED
     .replace('<div class="card" id="loginCard">', '<div class="card hidden" id="loginCard">')
     .replace('<div class="hidden" id="dash">', '<div id="dash">')
-    .replace('<div class="v" id="statCarrot">—</div>', '<div class="v" id="statCarrot">' + escHtml(s.carrot) + '</div>')
-    .replace('<code id="who"></code>', '<code id="who">' + escHtml(s.username || s.user_id) + '</code>')
-    .replace('<b id="carrotOut"></b>', '<b id="carrotOut">' + escHtml(s.carrot) + '</b>')
+    .replace('<dd id="statCarrot" class="side-figure">—</dd>', '<dd id="statCarrot" class="side-figure">' + escHtml(s.carrot) + '</dd>')
+    .replace('<dd id="who" class="side-acct"></dd>', '<dd id="who" class="side-acct">' + escHtml(s.username || s.user_id) + '</dd>')
+    .replace('<span id="carrotOut" class="side-foot-figure"></span>', '<span id="carrotOut" class="side-foot-figure">' + escHtml(s.carrot) + '</span>')
     .replace('<code id="subAuto"></code>', '<code id="subAuto">' + escHtml(urls.c_url || urls.url) + '</code>')
     .replace('var session=null,subUrls=null,bootAuthed=false;',
              'var session=null,subUrls=' + boot + ',bootAuthed=true;');
